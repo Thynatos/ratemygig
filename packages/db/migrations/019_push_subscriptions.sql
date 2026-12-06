@@ -130,9 +130,13 @@ CREATE POLICY "Users can delete own push subscriptions"
 --    that user. A push should arrive within a few seconds:
 --
 --    INSERT INTO public.notifications (user_id, type, title, body, link)
---    VALUES ('<USER_UUID>', 'event_reminder', 'Push test', 'It works.', '/notifications');
+--    VALUES ('<USER_UUID>', 'event_reminder', 'Push test', 'It works.', '/notifications?push-test=1');
+--
+--    The dedupe index allows one row per (user, type, link), so repeat the test with
+--    push-test=2, push-test=3 and so on. After turning the switch off, a fresh insert
+--    must produce no push.
 --
 --    Cleanup:
 --
 --    DELETE FROM public.notifications
---    WHERE user_id = '<USER_UUID>' AND type = 'event_reminder' AND title = 'Push test';
+--    WHERE user_id = '<USER_UUID>' AND type = 'event_reminder' AND link LIKE '/notifications?push-test=%';

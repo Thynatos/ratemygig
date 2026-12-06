@@ -52,6 +52,7 @@ In your Supabase project, go to the **SQL Editor** and run each migration file i
 016_schema_fixes.sql           ← Audit fixes: profiles FKs, RPC repairs, RLS status gates
 017_indexes.sql                ← Search trigram indexes, redundant index cleanup
 018_og_image_cache.sql         ← Public og-cache bucket for share-card renders
+019_push_subscriptions.sql     ← Web Push subscriptions (owner-only RLS); apply before turning push on
 ```
 
 > **Important:** Run them one at a time in order. Each file is idempotent (can be re-run safely).
@@ -287,6 +288,7 @@ cards rendered generic tags after Sprint 10 while every check looked green.
 | `VITE_SUPABASE_ANON_KEY` | Browser bundle | Yes | Same as above |
 | `VITE_EVENTS_PROVIDER` | Browser bundle | **Yes in production: set `all`** | Defaults to `mock`: the 18 demo gigs (all in the past) and no real events. See [Events provider in production](#events-provider-in-production) |
 | `VITE_TICKETMASTER_API_KEY` | Browser bundle | No | Live TM search disabled |
+| `VITE_VAPID_PUBLIC_KEY` | Browser bundle (build time) | Only for Web Push | Profile shows "Push notifications aren't switched on yet" instead of a switch. Set it only after migration 019 is applied. See [PWA + Web Push](#pwa--web-push) |
 | `VITE_SENTRY_DSN` | `shared/lib/monitoring.ts` | Recommended | Monitoring silently off — production errors invisible again |
 | `VITE_SENTRY_ENVIRONMENT` | Sentry init | No | Defaults to `production`/`development` from build mode |
 | `SUPABASE_URL` | `api/og-inject.ts` (server) | Yes* | Share cards degrade to bare document, no OG tags |
@@ -321,6 +323,10 @@ cards rendered generic tags after Sprint 10 while every check looked green.
 supabase secrets set SENTRY_DSN=...          # optional: og-image errors land in Sentry
 supabase secrets set SETLISTFM_API_KEY=...   # required by setlist-import
 ```
+
+Web Push (`send-push`) needs four more, set together; see [PWA + Web Push](#pwa--web-push):
+`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_WEBHOOK_SECRET`. Missing
+`PUSH_WEBHOOK_SECRET` or any VAPID value: `send-push` answers every webhook with a 500 and sends nothing.
 
 Missing `SENTRY_DSN`: og-image failures are console-only.
 Missing `SETLISTFM_API_KEY`: `setlist-import` answers every signed-in call with
@@ -578,6 +584,161 @@ the show with no songs yet).
   copies** of the data beyond short-term caching. Saving an imported setlist stores
   it permanently. See `.planning/codebase/CONCERNS.md` (Sprint 8) before enabling
   the feature in production.
+
+---
+
+## PWA + Web Push
+
+> **Install works on deploy; push stays dark until you do the steps below.** The service
+> worker, manifest and icons ship with the web app and need nothing from you. Push needs
+> migration 019, VAPID keys, the `send-push` function, a Database Webhook and
+> `VITE_VAPID_PUBLIC_KEY`. Until the last one is set, Profile shows "Push notifications
+> aren't switched on for ratemygig yet" instead of a switch.
+
+### What ships
+
+| Piece | Path | Notes |
+|---|---|---|
+| Manifest + plugin config | `apps/web/vite.config.ts` (`VitePWA`) | Name `ratemygig`, `display: standalone`, theme/background `#0C0A08` (the Board's groove colour) |
+| Service worker | `apps/web/src/sw.ts` | `injectManifest`: app-shell precache, `/api/*` denied from the navigation fallback, one runtime cache, push + click handlers |
+| Pure worker logic | `apps/web/src/sw/routes.ts`, `apps/web/src/sw/push.ts` | Unit-tested; the click target is re-checked to be a same-origin path |
+| Icons | `apps/web/public/icons/` | Rendered from `public/board.svg` by `apps/web/scripts/generate-pwa-icons.mjs` (192, 512, maskable 512, apple-touch 180; each under 50 kB) |
+| Registration | `apps/web/src/app/registerServiceWorker.ts` | Production builds only: the dev server never registers a worker |
+| Build check | `apps/web/scripts/verify-pwa.mjs` | Headless Chromium against a built or deployed copy |
+| Table | `packages/db/migrations/019_push_subscriptions.sql` | Owner-only RLS; one row per (user, browser) |
+| Opt-in toggle | `PreferencesForm` ("Push notifications on this device") | Logic in `features/notifications/lib/push.ts`, `pushFlow.ts` |
+| Sender | `supabase/functions/send-push/` | `payload.ts` + `handler.ts` unit-tested from vitest; `index.ts` is Deno-only |
+
+```
+notifications INSERT ──▶ Database Webhook ──▶ send-push (x-webhook-secret)
+                                                ├─ re-checks the user's per-type opt-out
+                                                ├─ loads that user's push_subscriptions (service role)
+                                                ├─ web-push → the browser's push service
+                                                └─ deletes subscriptions the push service answers 404/410
+```
+
+### Caching and updates
+
+- **Precached:** the built shell only (HTML, JS, CSS, fonts, icons, the manifest). Sourcemaps
+  and `og-fallback.png` are excluded.
+- **Runtime cache:** public Supabase Storage images (`/storage/v1/object/public/...`),
+  stale-while-revalidate, at most 50 entries, 7 days. Nothing else: Supabase REST, RPC and
+  auth calls, `/api/*` and Ticketmaster requests always go to the network, so React Query
+  remains the only data cache. Signed (private) review-photo URLs are deliberately not cached.
+- **Offline:** a reload serves the cached shell; data requests fail into the app's normal
+  error states. There is no offline data.
+- **Updates:** `registerType: 'autoUpdate'` with `skipWaiting()` and `clientsClaim()` in the
+  worker. After a deploy, the next page load fetches the new worker, which activates at once
+  and reloads the page. `/sw.js` and `/manifest.webmanifest` are sent `no-cache` (`vercel.json`).
+  A bad deploy therefore lasts until the next visit, not until every tab is closed.
+- **Emergency off switch:** set `selfDestroying: true` in the `VitePWA` options and deploy. The
+  next visit replaces the worker with one that unregisters itself and clears its caches.
+
+### Turn push on (PowerShell)
+
+Do these in order; do not set the Vercel variable (step 6) before step 1.
+
+**1. Apply the migration.** In the Supabase SQL editor, run
+`packages/db/migrations/019_push_subscriptions.sql`, then the verification blocks at the
+bottom of the file.
+
+**2. Generate the VAPID key pair** (once; this only prints keys, it changes nothing):
+
+```powershell
+npx web-push generate-vapid-keys --json
+```
+
+It prints `{"publicKey":"...","privateKey":"..."}`. The public key is not secret; the
+private key must never go in a file, a `VITE_` variable or chat.
+
+**3. Generate the webhook secret:**
+
+```powershell
+$bytes = New-Object byte[] 32
+[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+($bytes | ForEach-Object { $_.ToString('x2') }) -join ''
+```
+
+**4. Set the Edge Function secrets and deploy the function:**
+
+```powershell
+supabase secrets set VAPID_PUBLIC_KEY="<publicKey>" VAPID_PRIVATE_KEY="<privateKey>" VAPID_SUBJECT="mailto:<a contact address you read>" PUSH_WEBHOOK_SECRET="<the secret from step 3>" --project-ref lpfyzjfqyyrdknzgxoul
+supabase functions deploy send-push --project-ref lpfyzjfqyyrdknzgxoul
+```
+
+`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided to Edge Functions by the
+platform. `VAPID_SUBJECT` is the contact push services use to reach you: a `mailto:` or
+`https:` URL.
+
+**5. Create the Database Webhook** (Dashboard → Database → Webhooks → Create a new hook):
+
+| Field | Value |
+|---|---|
+| Name | `send_push` |
+| Table | `public.notifications` |
+| Events | **Insert** only |
+| Type | HTTP Request |
+| Method | `POST` |
+| URL | `https://lpfyzjfqyyrdknzgxoul.supabase.co/functions/v1/send-push` |
+| HTTP Headers | keep `Content-Type: application/json`; add `x-webhook-secret` = the secret from step 3 |
+| Timeout | `5000` ms (the default 1000 ms is shorter than a push round trip) |
+
+The function checks only `x-webhook-secret` (`verify_jwt = false` in `supabase/config.toml`),
+and refuses every request when `PUSH_WEBHOOK_SECRET` is unset.
+
+**6. Give the web app the public key.** Vercel → Project → Settings → Environment Variables:
+`VITE_VAPID_PUBLIC_KEY` = the public key, for Production **and** Preview, then redeploy (it is
+read at build time).
+
+**7. Verify.**
+
+- Open the deployed site in Chrome: DevTools → Application → Manifest shows no errors, Service
+  Workers shows `/sw.js` activated, and the address bar offers Install.
+- Signed in, Profile → "Push notifications on this device": the switch appears. Turn it on and
+  allow notifications.
+- Insert a notification for yourself (block 6 of the migration's verification list). A push
+  should arrive within seconds, and clicking it opens `/notifications`.
+- To see what `send-push` answered, run in the SQL editor:
+  `select status_code, content from net._http_response order by created desc limit 5;`
+  Expect `{"status":"sent","sent":1,"pruned":0,"failed":0,"rejected":0}`. Function logs are under
+  Edge Functions → send-push → Logs.
+- Turn the switch off and insert another notification (change `push-test=1` to `2`): nothing arrives.
+
+Check the built app headlessly any time, against a local build or a deployed URL:
+
+```powershell
+npm run build
+npm run preview
+```
+
+then, in a second PowerShell window from `apps/web`:
+
+```powershell
+node scripts/verify-pwa.mjs
+$env:BASE_URL = 'https://<your-production-host>'; node scripts/verify-pwa.mjs
+```
+
+SSO-protected Vercel previews answer the manifest and worker requests with a login page, so run
+the second form against a public URL.
+
+### Behaviour to know about
+
+- **Per browser, not per account.** Each browser or device opts in on its own; turning the switch off
+  on one deletes only that browser's row. The five Sprint 1 switches above it decide which
+  notifications exist at all, and `send-push` re-checks them before sending.
+- **iPhone and iPad** (iOS and iPadOS 16.4 or later) only allow push from the installed app: Share,
+  Add to Home Screen, open it from the home screen, then turn the switch on there. In a normal Safari
+  tab the row explains this instead of offering a switch.
+- **Sign-out** releases that browser's subscription first, so one person's notifications don't keep
+  arriving after another signs in on a shared computer.
+- **One push per review or comment.** The notifications table dedupes on (user, type, link), so
+  later comments and reactions on the same review do not push again.
+- **A new push service** (a browser vendor not listed in `supabase/functions/send-push/payload.ts`
+  `PUSH_SERVICE_HOSTS`) is ignored, not contacted. Subscription rows are user-supplied, so the sender
+  only POSTs to those hosts.
+- **Invocation budget.** Every notifications INSERT is one webhook call, including each fan-out row
+  of a nightly ingest, against the 500 k/month function ceiling. Watch it the first time a big ingest
+  runs with push on.
 
 ---
 

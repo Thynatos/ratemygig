@@ -33,7 +33,7 @@
 | 6 | Gig Wrapped (year-in-review stats) | M | [x] |
 | 7 | Share cards / OG images | L | [x] |
 | 8 | setlist.fm import | M | [x] |
-| 9 | PWA + Web Push | L | [ ] |
+| 9 | PWA + Web Push | L | [x] (code only, undeployed) |
 | 10 | Make it work on a real database (audit Tier 0) | M | [x] |
 | 11 | Audit Tier 1 (commit `9f2c8a3`) | M | [x] |
 
@@ -372,6 +372,21 @@ Built as specified, with these recorded deviations (details in `CONCERNS.md` →
 
 - App installs on Android/desktop; offline reload shows the shell with cached data.
 - With opt-in, inserting a notification row delivers a push; opting out stops them.
+
+### Completion record (2026-12-06)
+
+Built on `feat/pwa-push` (PR into `design/overnight-overhaul`). **Code only: nothing is deployed, applied or set.** Recorded deviations (details in `CONCERNS.md` → Sprint 9):
+
+- **The migration is `019_push_subscriptions.sql`, not `016`.** 016–018 were taken by Sprint 10/11 work before this sprint started.
+- **No `notify_push` column on `user_preferences`.** A push subscription belongs to one browser, so the `push_subscriptions` row *is* the opt-in; turning the switch off deletes that browser's row and leaves other devices alone. A second, account-wide flag would be a second source of truth that can disagree with the rows. `send-push` still re-checks the five per-type opt-outs from migration 013 before sending. The table also carries an UPDATE policy (the spec said select/insert/delete) because re-saving a browser's subscription is an upsert.
+- **`injectManifest` and `autoUpdate`.** The worker needs hand-written push/click handlers and a navigation denylist, so it is `src/sw.ts` rather than a generated worker plus an unchecked side file. A new worker skips waiting and the page reloads when it activates; a bad deploy lasts until the next visit, not until every tab closes. `selfDestroying: true` is the emergency off switch.
+- **The runtime cache is public Storage images only.** Signed review-photo URLs carry a one-hour token (a cache would never hit) and are private (they must not outlive the session), so they stay on the network.
+- **Offline means the shell.** The spec's "offline reload shows the shell with cached data" holds for the shell and public images only: React Query's cache is in memory and the spec forbids caching Supabase REST/RPC, so data requests fail into the existing error states.
+- **Beyond the spec:** the sender only contacts known push-service hosts (subscription rows are user-supplied), compares the webhook secret in constant time and fails closed when it is unset; sign-out releases the browser's subscription; turning push on starts from a fresh subscription so two accounts on one browser never share an endpoint; the row shows the reason instead of a switch for no Push API, iOS outside the installed app, no `VITE_VAPID_PUBLIC_KEY`, blocked permission, or no worker.
+
+**To turn it on** (DEPLOYMENT.md → "PWA + Web Push", PowerShell): (1) apply migration 019; (2) `npx web-push generate-vapid-keys --json`; (3) set the Edge Function secrets `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_WEBHOOK_SECRET`; (4) deploy `send-push`; (5) create the Database Webhook (table `notifications`, INSERT, header `x-webhook-secret`); (6) set `VITE_VAPID_PUBLIC_KEY` in Vercel (after step 1) and redeploy. Install works without any of these.
+
+**Verified:** 710 unit tests (528 before; +182 for the worker modules, push logic, toggle states and the Edge Function handler), lint 0/0, `tsc -b` and `typecheck:api` clean, build index chunk 423 kB (gzip 129 kB), e2e green; `apps/web/scripts/verify-pwa.mjs` passes 22 checks against `vite preview` (manifest, icons, activation, deep link and `/r/:id` answered by the worker, `/api/*` and `/sw.js` not, offline reload and deep link, precache holds no `/api`, `.map` or `og-fallback.png`). **Not verified:** real push delivery, `npm:web-push` and `index.ts` under Deno (not installed here), Vercel's filesystem-before-rewrite order and header merge for `/sw.js`, migration 019 against a database.
 
 ---
 
