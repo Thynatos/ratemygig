@@ -80,7 +80,6 @@ export function SetlistPage() {
                 <div className="border border-rail bg-board p-4 mb-6">
                     <SetlistEditor
                         eventId={eventId!}
-                        event={event}
                         artistId={soleArtistId(eventArtists ?? [], event?.lineup ?? [])}
                         onClose={() => setIsCreating(false)}
                     />

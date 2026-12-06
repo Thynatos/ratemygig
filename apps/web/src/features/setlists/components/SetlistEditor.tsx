@@ -1,23 +1,18 @@
-import { useState, useRef, useEffect, useId, type FormEvent } from 'react'
-import { X, ChevronUp, ChevronDown, ExternalLink } from 'lucide-react'
+import { useState, useRef, useEffect, useId } from 'react'
+import { X, ChevronUp, ChevronDown } from 'lucide-react'
 import { useSongSearch } from '../api/songs'
 import { useCreateSetlist, useUpdateSetlist, setlistSaveErrorMessage } from '../api/setlists'
-import {
-    useImportSetlist,
-    importErrorMessage,
-    type ImportedSetlistSource,
-    type SetlistSongDraft,
-} from '../api/setlistImport'
+import type { SetlistSongDraft } from '../api/setlistImport'
+import { parsePastedSetlist, PASTE_MAX_SONGS } from '../api/pasteSetlist'
 import { useAuth } from '@/features/auth/hooks/useAuth'
 import { useToast } from '@/shared/hooks/useToast'
 import { Button } from '@/shared/components/ui/Button'
 import { Input } from '@/shared/components/ui/Input'
 import { Textarea } from '@/shared/components/ui/Textarea'
 import { sanitizeText } from '@/shared/lib/sanitize'
-import { cn, formatDate } from '@/shared/lib/utils'
-import type { Event, SetlistWithSongs } from '@core/index'
+import { cn } from '@/shared/lib/utils'
+import type { SetlistWithSongs } from '@core/index'
 
-const IMPORT_TOAST_ID = 'setlist-import'
 const SAVE_TOAST_ID = 'setlist-save'
 
 interface SetlistEditorProps {
@@ -26,8 +21,6 @@ interface SetlistEditorProps {
     onClose: () => void
     /** The artist new songs are searched and filed under (soleArtistId); unset leaves them unfiled. */
     artistId?: string
-    /** The gig being written up: a setlist.fm import is checked against its line-up and date. */
-    event?: Pick<Event, 'start_at' | 'lineup'>
 }
 
 export function SetlistEditor({
@@ -35,13 +28,11 @@ export function SetlistEditor({
     existingSetlist,
     onClose,
     artistId,
-    event,
 }: SetlistEditorProps) {
     const { user } = useAuth()
     const isEditing = !!existingSetlist
     const searchId = useId()
-    const importId = useId()
-    const importHintId = useId()
+    const pasteId = useId()
     const toast = useToast()
 
     const [songs, setSongs] = useState<SetlistSongDraft[]>(() => {
@@ -59,15 +50,13 @@ export function SetlistEditor({
     const [setlistNotes, setSetlistNotes] = useState(existingSetlist?.notes ?? '')
     const [searchQuery, setSearchQuery] = useState('')
     const [showSearch, setShowSearch] = useState(false)
-    const [importInput, setImportInput] = useState('')
-    const [importSource, setImportSource] = useState<ImportedSetlistSource | null>(null)
+    const [showPaste, setShowPaste] = useState(false)
+    const [pasteInput, setPasteInput] = useState('')
+    const [pasteNote, setPasteNote] = useState('')
 
     const createSetlist = useCreateSetlist()
     const updateSetlist = useUpdateSetlist()
-    const importSetlist = useImportSetlist()
-    // An import says whose set this is; otherwise the gig's only act does.
-    const songArtistId = importSource?.artistId ?? artistId
-    const { data: searchResults = [] } = useSongSearch(searchQuery, songArtistId)
+    const { data: searchResults = [] } = useSongSearch(searchQuery, artistId)
 
     const searchRef = useRef<HTMLDivElement>(null)
 
@@ -85,43 +74,29 @@ export function SetlistEditor({
     const { dismiss: dismissToast } = toast
     useEffect(
         () => () => {
-            dismissToast(IMPORT_TOAST_ID)
             dismissToast(SAVE_TOAST_ID)
         },
         [dismissToast]
     )
 
-    const handleImport = (e: FormEvent<HTMLFormElement>) => {
-        e.preventDefault()
-        const input = importInput.trim()
-        if (!input || importSetlist.isPending) return
-
-        if (
-            songs.length > 0 &&
-            !window.confirm(
-                `Importing replaces the ${songs.length === 1 ? 'song' : `${songs.length} songs`} already listed. Carry on?`
-            )
-        ) {
+    // Pasted titles are added after what's already listed; nothing is saved until Save.
+    const handlePaste = () => {
+        const { songs: pasted, dropped } = parsePastedSetlist(pasteInput, artistId)
+        if (pasted.length === 0) {
+            setPasteNote('Nothing to add yet — paste one song per line.')
             return
         }
-
-        importSetlist.mutate(
-            { input, eventId, lineup: event?.lineup ?? [], eventStartAt: event?.start_at },
-            {
-                onSuccess: result => {
-                    toast.dismiss(IMPORT_TOAST_ID)
-                    setSongs(result.songs)
-                    setImportSource(result.source)
-                    setImportInput('')
-                },
-                onError: error => {
-                    toast.error({
-                        id: IMPORT_TOAST_ID,
-                        title: "Couldn't import",
-                        message: importErrorMessage(error),
-                    })
-                },
-            }
+        const room = Math.max(PASTE_MAX_SONGS - songs.length, 0)
+        const added = pasted.slice(0, room)
+        const left = dropped + (pasted.length - added.length)
+        const start = songs.length > 0 ? Math.max(...songs.map(s => s.position)) + 1 : 0
+        setSongs(prev => [...prev, ...added.map((song, i) => ({ ...song, position: start + i }))])
+        setPasteInput('')
+        setShowPaste(false)
+        setPasteNote(
+            left > 0
+                ? `Added ${added.length}. A setlist holds at most ${PASTE_MAX_SONGS} songs, so ${left} ${left === 1 ? 'line was' : 'lines were'} left out.`
+                : `Added ${added.length} ${added.length === 1 ? 'song' : 'songs'}. Check the order, then save.`
         )
     }
 
@@ -136,7 +111,7 @@ export function SetlistEditor({
                 isEncore: false,
                 isDebut: false,
                 notes: '',
-                artistId: songArtistId,
+                artistId,
             },
         ])
         setSearchQuery('')
@@ -235,39 +210,56 @@ export function SetlistEditor({
             />
 
             {!isEditing && (
-                <form onSubmit={handleImport} noValidate>
-                    <label htmlFor={importId} className="input-label">
-                        Import from setlist.fm
-                    </label>
-                    <div className="flex gap-2">
-                        <div className="flex-1 min-w-0">
-                            <Input
-                                id={importId}
-                                type="url"
-                                inputMode="url"
-                                value={importInput}
-                                onChange={e => setImportInput(e.target.value)}
-                                placeholder="https://www.setlist.fm/setlist/…"
-                                autoComplete="off"
+                <div className="space-y-2">
+                    {showPaste ? (
+                        <div className="space-y-2">
+                            <Textarea
+                                id={pasteId}
+                                label="Paste the setlist"
+                                name="setlist-paste"
+                                value={pasteInput}
+                                onChange={e => setPasteInput(e.target.value)}
+                                placeholder={'Song one\nSong two\nEncore\nSong three'}
+                                className="min-h-[140px]"
                                 spellCheck={false}
-                                aria-describedby={importHintId}
+                                hint="One song per line, in the order they were played. A line that just says “Encore” starts the encore. Numbering is ignored. Nothing is saved until you save the setlist."
                             />
+                            <div className="flex gap-2">
+                                <Button
+                                    variant="secondary"
+                                    onClick={handlePaste}
+                                    disabled={!pasteInput.trim()}
+                                >
+                                    Add these songs
+                                </Button>
+                                <Button
+                                    variant="ghost"
+                                    onClick={() => {
+                                        setShowPaste(false)
+                                        setPasteInput('')
+                                    }}
+                                >
+                                    Close
+                                </Button>
+                            </div>
                         </div>
+                    ) : (
                         <Button
-                            type="submit"
                             variant="secondary"
-                            disabled={!importInput.trim()}
-                            isLoading={importSetlist.isPending}
-                            loadingLabel="Importing from setlist.fm"
+                            onClick={() => {
+                                setShowPaste(true)
+                                setPasteNote('')
+                            }}
                         >
-                            Import
+                            Paste a list
                         </Button>
-                    </div>
-                    <p id={importHintId} className="input-hint">
-                        Paste the link to the setlist page. Nothing is saved until you save the
-                        setlist.
-                    </p>
-                </form>
+                    )}
+                    {pasteNote && (
+                        <p className="text-ui-sm text-bone-dim" role="status">
+                            {pasteNote}
+                        </p>
+                    )}
+                </div>
             )}
 
             {!isEditing && (
@@ -323,37 +315,6 @@ export function SetlistEditor({
                             )}
                         </div>
                     )}
-                </div>
-            )}
-
-            {importSource && songs.length > 0 && (
-                <div className="border border-rail px-4 py-3 space-y-1.5">
-                    <p className="voice-label text-bone-dim">From setlist.fm — check it before you save</p>
-                    <p className="text-ui-sm text-bone">
-                        {sanitizeText(importSource.artistName)} ·{' '}
-                        {sanitizeText(importSource.venueName) || 'Venue unknown'} ·{' '}
-                        <span className="tnum">{formatDate(importSource.eventDate, 'EEE d MMM yyyy')}</span>
-                    </p>
-                    {!importSource.sameNight && event && (
-                        <p className="text-ui-sm text-bone">
-                            This gig is listed for{' '}
-                            <span className="tnum">{formatDate(event.start_at, 'EEE d MMM yyyy')}</span>.
-                            Make sure it's the same night before you save.
-                        </p>
-                    )}
-                    <p className="text-ui-sm text-bone-faint">
-                        Source:{' '}
-                        <a
-                            href={importSource.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-bone-dim underline hover:text-bone"
-                        >
-                            {sanitizeText(importSource.artistName)} setlist on setlist.fm
-                            <ExternalLink className="inline w-3 h-3 ml-1 -mt-0.5" aria-hidden="true" />
-                            <span className="sr-only"> (opens in a new tab)</span>
-                        </a>
-                    </p>
                 </div>
             )}
 
@@ -451,8 +412,7 @@ export function SetlistEditor({
             ) : (
                 !isEditing && (
                     <p className="border border-dashed border-rail-strong px-4 py-6 text-center text-ui-sm text-bone-faint">
-                        No songs yet. Import them from setlist.fm, or add them in the order they
-                        were played.
+                        No songs yet. Paste a list, or add them in the order they were played.
                     </p>
                 )
             )}
