@@ -13,15 +13,15 @@ describe('parseDiscoverScope', () => {
 })
 
 describe('scopeFilters', () => {
-    const now = new Date(2026, 11, 6, 21, 45, 30)
-    const midnight = new Date(2026, 11, 6, 0, 0, 0, 0).toISOString()
+    const now = new Date(2026, 11, 6, 21, 45, 30, 123)
+    const hour = new Date(2026, 11, 6, 21, 0, 0, 0).toISOString()
 
-    it('starts upcoming at local midnight today so tonight still counts, soonest first', () => {
-        expect(scopeFilters('upcoming', now)).toEqual({ from: midnight, order: 'asc' })
+    it('starts upcoming at the current hour, soonest first', () => {
+        expect(scopeFilters('upcoming', now)).toEqual({ from: hour, order: 'asc' })
     })
 
-    it('ends past at local midnight today, latest first', () => {
-        expect(scopeFilters('past', now)).toEqual({ to: midnight, order: 'desc' })
+    it('ends past at the current hour, latest first', () => {
+        expect(scopeFilters('past', now)).toEqual({ to: hour, order: 'desc' })
     })
 
     it('does not mutate the date it is given', () => {
@@ -30,9 +30,9 @@ describe('scopeFilters', () => {
         expect(input.getTime()).toBe(now.getTime())
     })
 
-    it('gives a stable boundary for every moment of one day', () => {
-        const early = scopeFilters('upcoming', new Date(2026, 11, 6, 0, 0, 1))
-        const late = scopeFilters('upcoming', new Date(2026, 11, 6, 23, 59, 59))
+    it('gives a stable boundary for every moment within one hour', () => {
+        const early = scopeFilters('upcoming', new Date(2026, 11, 6, 21, 0, 1))
+        const late = scopeFilters('upcoming', new Date(2026, 11, 6, 21, 59, 59))
         expect(early).toEqual(late)
     })
 })

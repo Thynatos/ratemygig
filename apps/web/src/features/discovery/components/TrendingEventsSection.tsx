@@ -26,7 +26,7 @@ export function TrendingEventsSection({ limit = 6 }: TrendingEventsSectionProps)
     if (isLoading) {
         return (
             <section>
-                <Heading>Most logged this week</Heading>
+                <Heading>Most planned</Heading>
                 <RowSkeletonList count={3} label="Loading trending gigs" />
             </section>
         )
@@ -35,7 +35,7 @@ export function TrendingEventsSection({ limit = 6 }: TrendingEventsSectionProps)
     if (isError) {
         return (
             <section>
-                <Heading>Most logged this week</Heading>
+                <Heading>Most planned</Heading>
                 <QueryErrorState
                     title="Couldn't load what's trending"
                     onRetry={() => refetch()}
@@ -48,7 +48,7 @@ export function TrendingEventsSection({ limit = 6 }: TrendingEventsSectionProps)
 
     return (
         <section>
-            <Heading>Most logged this week</Heading>
+            <Heading>Most planned</Heading>
             <div className="rail-list">
                 {trending.map(({ event }) => (
                     <EventCard

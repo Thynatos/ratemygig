@@ -9,14 +9,15 @@ export function parseDiscoverScope(value: string | null): DiscoverScope {
 }
 
 /**
- * The date filters for a scope. "Today" starts at local midnight, so a gig tonight still
- * counts as upcoming while it is on. Upcoming runs soonest first; past runs latest first,
- * because the gig you want to log is usually the most recent one.
+ * The date filters for a scope: upcoming is everything that hasn't started, past everything
+ * that has. The boundary is "now" rounded down to the hour, so the query (and its cache key)
+ * holds still between renders instead of changing every millisecond. Upcoming runs soonest
+ * first; past runs latest first, because the gig you want to log is usually the most recent.
  */
 export function scopeFilters(scope: DiscoverScope, now: Date = new Date()): Pick<EventFilters, 'from' | 'to' | 'order'> {
-    const startOfToday = new Date(now)
-    startOfToday.setHours(0, 0, 0, 0)
-    const boundary = startOfToday.toISOString()
+    const hour = new Date(now)
+    hour.setMinutes(0, 0, 0)
+    const boundary = hour.toISOString()
 
     return scope === 'past' ? { to: boundary, order: 'desc' } : { from: boundary, order: 'asc' }
 }
