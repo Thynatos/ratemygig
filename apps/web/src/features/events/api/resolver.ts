@@ -155,7 +155,9 @@ async function fetchEventsFromDatabase(
     let query = supabase
         .from('events')
         .select('*, venue:venues(*)', { count: 'exact' })
-        .order('start_at', { ascending: true })
+        .order('start_at', { ascending: filters.order !== 'desc' })
+        // Many events share a start time; a stable tiebreak keeps pages from overlapping.
+        .order('id', { ascending: true })
 
     query = applyProviderFilter(query, mode)
 
@@ -212,6 +214,7 @@ async function fetchEventsFromMockProvider(
         from: filters.from ? new Date(filters.from) : undefined,
         to: filters.to ? new Date(filters.to) : undefined,
         query: filters.query,
+        order: filters.order,
         page: filters.page || 1,
         pageSize: filters.pageSize || PAGE_SIZES.EVENTS,
     })
@@ -239,6 +242,7 @@ async function fetchEventsFromTicketmasterLive(
         from: filters.from ? new Date(filters.from) : undefined,
         to: filters.to ? new Date(filters.to) : undefined,
         query: filters.query,
+        order: filters.order,
         page: filters.page || 1,
         pageSize: filters.pageSize || PAGE_SIZES.EVENTS,
     })

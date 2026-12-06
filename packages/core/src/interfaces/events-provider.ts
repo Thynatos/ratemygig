@@ -41,6 +41,8 @@ export interface SearchEventsParams {
     from?: Date;
     to?: Date;
     query?: string;
+    /** Date order of the results. Defaults to soonest first. Providers that can't sort ignore it. */
+    order?: 'asc' | 'desc';
     page?: number;
     pageSize?: number;
 }

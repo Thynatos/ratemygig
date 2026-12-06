@@ -17,14 +17,13 @@ export function CitySelector({ value, onChange }: CitySelectorProps) {
     const { data: cities = [], isLoading } = useCities()
     const triggerRef = useRef<HTMLButtonElement>(null)
 
-    // Load saved city on mount
+    // Carry a remembered city over to a fresh visit. With none remembered the board stays on
+    // "Everywhere": falling back to the first city in the list would pick one alphabetically.
     useEffect(() => {
         if (!value) {
             const saved = localStorage.getItem(STORAGE_KEY)
             if (saved && cities.includes(saved)) {
                 onChange(saved)
-            } else if (cities.length > 0) {
-                onChange(cities[0])
             }
         }
     }, [cities, value, onChange])
@@ -53,6 +52,8 @@ export function CitySelector({ value, onChange }: CitySelectorProps) {
     )
 
     const handleSelect = (city: string) => {
+        // "Everywhere" is a choice too: forget the remembered city so it isn't re-applied.
+        if (!city) localStorage.removeItem(STORAGE_KEY)
         onChange(city)
         setIsOpen(false)
         setSearch('')

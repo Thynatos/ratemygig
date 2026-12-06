@@ -23,6 +23,8 @@ export interface EventFilters {
   from?: string
   to?: string
   query?: string
+  /** Date order of the results. Defaults to soonest first. */
+  order?: 'asc' | 'desc'
   venue_id?: string
   artist_id?: string
 }

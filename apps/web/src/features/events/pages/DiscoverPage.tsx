@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { Search, X } from 'lucide-react'
 import { useEvents } from '../api/events'
 import { useFriendsGoing } from '../api/useFriendsGoing'
+import { parseDiscoverScope, scopeFilters, type DiscoverScope } from '../api/discoverScope'
 import { EventCard } from '../components/EventCard'
 import { CitySelector } from '../components/CitySelector'
 import { RecommendedEventsSection } from '@/features/discovery/components/RecommendedEventsSection'
@@ -17,9 +18,11 @@ import {
     allowsTicketmasterLive,
     getProviderModeLabel,
     isAllMode,
+    isMockMode,
     isTicketmasterMode,
 } from '@/shared/lib/provider-policy'
 import { PAGE_SIZES, DEBOUNCE_MS } from '@/shared/lib/constants'
+import { cn } from '@/shared/lib/utils'
 
 /** The live fact on the board: tonight's date, in the room's own vernacular. */
 function todayStrip(city: string): string {
@@ -44,25 +47,31 @@ export function DiscoverPage() {
     const city = searchParams.get('city') ?? ''
     const debouncedQuery = searchParams.get('q') ?? ''
     const page = Math.max(1, Number(searchParams.get('page')) || 1)
+    // The demo catalogue is a fixed set of dates, so it has no "upcoming"; real data does.
+    const hasScope = !isMockMode()
+    const scope: DiscoverScope = parseDiscoverScope(searchParams.get('when'))
 
     const [searchQuery, setSearchQuery] = useState(debouncedQuery)
 
-    const applyParams = (next: { city?: string; q?: string; page?: number }) => {
+    const applyParams = (next: { city?: string; q?: string; page?: number; when?: DiscoverScope }) => {
         const merged = {
             city: next.city ?? city,
             q: next.q ?? debouncedQuery,
             page: next.page ?? page,
+            when: next.when ?? scope,
         }
         const params: Record<string, string> = {}
         if (merged.city) params.city = merged.city
         if (merged.q) params.q = merged.q
         if (merged.page > 1) params.page = String(merged.page)
+        if (merged.when === 'past') params.when = 'past'
         setSearchParams(params, { replace: true })
     }
 
     const { data, isLoading, error, refetch } = useEvents({
         city,
         query: debouncedQuery,
+        ...(hasScope ? scopeFilters(scope) : {}),
         page,
         pageSize: PAGE_SIZES.EVENTS,
     })
@@ -93,9 +102,13 @@ export function DiscoverPage() {
         setCity(newCity)
     }
 
+    const setScope = (next: DiscoverScope) => {
+        if (next !== scope) applyParams({ when: next, page: 1 })
+    }
+
     const clearFilters = () => {
         setSearchQuery('')
-        setSearchParams({}, { replace: true })
+        setSearchParams(hasScope && scope === 'past' ? { when: 'past' } : {}, { replace: true })
     }
 
     const hasActiveFilters = Boolean(city || debouncedQuery)
@@ -104,8 +117,13 @@ export function DiscoverPage() {
     const hasTicketmasterKey = Boolean(env.TICKETMASTER_API_KEY?.trim())
     const totalPages = data ? Math.max(1, Math.ceil(data.count / PAGE_SIZES.EVENTS)) : 1
 
+    const isPast = hasScope && scope === 'past'
     const emptyBody = hasActiveFilters
-        ? 'Nothing matches those filters. Widen the city or clear the search.'
+        ? isPast
+            ? 'No past gig matches those filters. Widen the city or clear the search.'
+            : 'Nothing upcoming matches those filters. Widen the city, clear the search, or look through past gigs.'
+        : isPast
+            ? 'No past gigs on file yet.'
         : isTicketmasterOnly
             ? hasTicketmasterKey
                 ? 'The database had no matching rows and the live Ticketmaster lookup came back empty.'
@@ -120,9 +138,13 @@ export function DiscoverPage() {
                 strip={todayStrip(city)}
                 title="What's on"
                 lede={
-                    user
-                        ? 'Upcoming gigs, soonest first. Been to one? Open it and log the night.'
-                        : 'Upcoming gigs, soonest first. Sign in to keep a record of the ones you go to.'
+                    isPast
+                        ? user
+                            ? 'Gigs that have already happened, latest first. Open the one you were at and log the night.'
+                            : 'Gigs that have already happened, latest first. Sign in to log the ones you went to.'
+                        : user
+                          ? 'Upcoming gigs, soonest first. Been to one? Open it and log the night.'
+                          : 'Upcoming gigs, soonest first. Sign in to keep a record of the ones you go to.'
                 }
             >
                 <div className="grid gap-2 sm:grid-cols-[minmax(0,14rem)_1fr]">
@@ -148,6 +170,31 @@ export function DiscoverPage() {
                         />
                     </div>
                 </div>
+
+                {hasScope && (
+                    <div
+                        role="group"
+                        aria-label="Which gigs to show"
+                        className="mt-2.5 inline-flex border border-rail-strong"
+                    >
+                        {(['upcoming', 'past'] as const).map(option => (
+                            <button
+                                key={option}
+                                type="button"
+                                aria-pressed={scope === option}
+                                onClick={() => setScope(option)}
+                                className={cn(
+                                    'voice-label px-3 py-2 transition-colors duration-150 ease-board',
+                                    scope === option
+                                        ? 'bg-board-raised text-bone'
+                                        : 'text-bone-faint hover:text-bone'
+                                )}
+                            >
+                                {option === 'upcoming' ? 'Upcoming' : 'Past'}
+                            </button>
+                        ))}
+                    </div>
+                )}
 
                 {hasActiveFilters && (
                     <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -192,7 +239,13 @@ export function DiscoverPage() {
                 <div className="lg:col-span-2">
                     <div className="flex items-baseline justify-between gap-4 mb-3">
                         <h2 className="voice-label text-bone-dim">
-                            {city ? `Gigs in ${city}` : 'All upcoming gigs'}
+                            {city
+                                ? `${isPast ? 'Past gigs' : 'Gigs'} in ${city}`
+                                : isPast
+                                  ? 'Past gigs'
+                                  : hasScope
+                                    ? 'All upcoming gigs'
+                                    : 'All gigs'}
                         </h2>
                         {data && !isLoading && (
                             <p className="voice-label text-bone-faint tnum" aria-live="polite">

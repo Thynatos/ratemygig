@@ -18,7 +18,7 @@ export class MockEventsProvider implements IEventsProvider {
     readonly providerId = 'mock'
 
     async searchEvents(params: SearchEventsParams): Promise<SearchEventsResult> {
-        const { city, from, to, query, page = 1, pageSize = PAGE_SIZES.MOCK_DEFAULT } = params
+        const { city, from, to, query, order = 'asc', page = 1, pageSize = PAGE_SIZES.MOCK_DEFAULT } = params
 
         const filtered = mockEvents.filter(event => {
             const venue = getMockVenueRecord(event.venueId)
@@ -50,8 +50,9 @@ export class MockEventsProvider implements IEventsProvider {
         })
 
         // Sort by date
-        filtered.sort((a, b) =>
-            new Date(a.startAt).getTime() - new Date(b.startAt).getTime()
+        const direction = order === 'desc' ? -1 : 1
+        filtered.sort(
+            (a, b) => direction * (new Date(a.startAt).getTime() - new Date(b.startAt).getTime())
         )
 
         // Paginate
