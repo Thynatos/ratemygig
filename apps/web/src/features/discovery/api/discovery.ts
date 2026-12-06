@@ -2,7 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { supabase } from '@/shared/lib/supabase'
 import { useAuth } from '@/features/auth/hooks/useAuth'
-import { isSupabaseConfigured } from '@/shared/lib/env'
+import { env, isSupabaseConfigured } from '@/shared/lib/env'
+import { getDatabaseProviderFilter } from '@/shared/lib/provider-policy'
 import { validateRpcResponse } from '@/shared/lib/utils'
 import { mapEventRow } from '@/features/events/api/events'
 import type { EventRow } from '@/features/events/api/events'
@@ -16,10 +17,28 @@ export const discoveryKeys = {
     trending: (limit?: number) => [...discoveryKeys.all, 'trending', limit] as const,
 }
 
+/**
+ * The events behind a ranked list, limited to the providers the app is set to show. Without the
+ * filter a mock-mode build ranked Ticketmaster rows whose detail pages then answered "No such gig".
+ */
+function selectEventsByIds(eventIds: string[]) {
+    const query = supabase.from('events').select('*, venue:venues(*)').in('id', eventIds)
+    const provider = getDatabaseProviderFilter()
+    return provider ? query.eq('provider', provider) : query
+}
+
+/**
+ * get_trending_events ranks every upcoming gig, so with no activity it is just the soonest ones.
+ * Only gigs someone has planned or reviewed are worth calling "most planned".
+ */
+export function onlyEngaged<T extends { trending_score: number | string }>(rows: T[]): T[] {
+    return rows.filter(row => Number(row.trending_score) > 0)
+}
+
 export function useRecommendedEvents(limit: number = 12) {
     const { user: authUser } = useAuth()
     return useQuery({
-        queryKey: discoveryKeys.recommended(authUser?.id ?? 'anonymous'),
+        queryKey: [...discoveryKeys.recommended(authUser?.id ?? 'anonymous'), env.EVENTS_PROVIDER],
         queryFn: async () => {
             const { data: { user } } = await supabase.auth.getUser()
             if (!user) return []
@@ -40,10 +59,7 @@ export function useRecommendedEvents(limit: number = 12) {
             if (recommendations.length === 0) return []
 
             const eventIds = recommendations.map(r => r.event_id)
-            const { data: events, error: eventsError } = await supabase
-                .from('events')
-                .select('*, venue:venues(*)')
-                .in('id', eventIds)
+            const { data: events, error: eventsError } = await selectEventsByIds(eventIds)
 
             if (eventsError) throw eventsError
 
@@ -90,7 +106,7 @@ export function useNearbyVenues(lat: number | null, lng: number | null, radiusKm
 
 export function useTrendingEvents(limit: number = 10) {
     return useQuery({
-        queryKey: discoveryKeys.trending(limit),
+        queryKey: [...discoveryKeys.trending(limit), env.EVENTS_PROVIDER],
         queryFn: async () => {
             const { data, error } = await supabase.rpc('get_trending_events', {
                 p_limit: limit,
@@ -98,19 +114,18 @@ export function useTrendingEvents(limit: number = 10) {
 
             if (error) throw error
 
-            const trending = validateRpcResponse(
-                z.array(trendingEventSchema),
-                data || [],
-                'get_trending_events'
-            ) as { event_id: string; attendance_count: number; review_count: number; trending_score: number }[]
+            const trending = onlyEngaged(
+                validateRpcResponse(
+                    z.array(trendingEventSchema),
+                    data || [],
+                    'get_trending_events'
+                ) as { event_id: string; attendance_count: number; review_count: number; trending_score: number }[]
+            )
 
             if (trending.length === 0) return []
 
             const eventIds = trending.map(t => t.event_id)
-            const { data: events, error: eventsError } = await supabase
-                .from('events')
-                .select('*, venue:venues(*)')
-                .in('id', eventIds)
+            const { data: events, error: eventsError } = await selectEventsByIds(eventIds)
 
             if (eventsError) throw eventsError
 

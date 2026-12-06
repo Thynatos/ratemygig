@@ -142,6 +142,36 @@ async function getTicketmasterLiveProvider(mode: EventsProviderMode): Promise<IE
     return createTicketmasterBrowserProvider(key)
 }
 
+/** Rooms folded into one search. Their ids travel in the request URL, so the list stays short. */
+const SEARCH_VENUE_LIMIT = 100
+
+/** Search boxes get pasted into; a long term can't match a gig name anyway. */
+const SEARCH_TERM_MAX_LENGTH = 100
+
+/** Drops what would change the meaning of an ILIKE pattern or break out of a quoted filter value. */
+export function cleanSearchTerm(raw: string | undefined): string {
+    const printable = Array.from(raw ?? '')
+        .map(char => (char.charCodeAt(0) < 32 ? ' ' : char))
+        .join('')
+    return printable
+        .replace(/[%_\\"]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, SEARCH_TERM_MAX_LENGTH)
+        .trim()
+}
+
+/**
+ * The PostgREST `or` filter for a search box: the gig's name contains the term, or the gig is at
+ * one of the given venues. The pattern is double-quoted so commas and parentheses in a name
+ * ("Earth, Wind & Fire") stay part of the value.
+ */
+export function buildEventSearchFilter(term: string, venueIds: string[]): string {
+    const clauses = [`name.ilike."%${term}%"`]
+    if (venueIds.length > 0) clauses.push(`venue_id.in.(${venueIds.join(',')})`)
+    return clauses.join(',')
+}
+
 async function fetchEventsFromDatabase(
     filters: EventFilters & { page?: number; pageSize?: number },
     mode: EventsProviderMode = env.EVENTS_PROVIDER
@@ -155,7 +185,9 @@ async function fetchEventsFromDatabase(
     let query = supabase
         .from('events')
         .select('*, venue:venues(*)', { count: 'exact' })
-        .order('start_at', { ascending: true })
+        .order('start_at', { ascending: filters.order !== 'desc' })
+        // Many events share a start time; a stable tiebreak keeps pages from overlapping.
+        .order('id', { ascending: true })
 
     query = applyProviderFilter(query, mode)
 
@@ -184,8 +216,20 @@ async function fetchEventsFromDatabase(
         query = query.in('id', ids)
     }
 
-    if (filters.query?.trim()) {
-        query = query.ilike('name', `%${filters.query.trim()}%`)
+    const term = cleanSearchTerm(filters.query)
+    if (filters.query?.trim() && !term) {
+        // Only wildcard characters were typed ("%", "_"): nothing can match, so don't list everything.
+        return { data: [], count: 0, page, pageSize, hasMore: false }
+    }
+    if (term) {
+        // The box says "Artist, venue or gig": match the gig's name or a room whose name matches.
+        const { data: rooms, error: roomErr } = await supabase
+            .from('venues')
+            .select('id')
+            .ilike('name', `%${term}%`)
+            .limit(SEARCH_VENUE_LIMIT)
+        if (roomErr) throw roomErr
+        query = query.or(buildEventSearchFilter(term, (rooms ?? []).map(room => room.id)))
     }
 
     const { data, error, count } = await query.range(from, to)
@@ -212,6 +256,7 @@ async function fetchEventsFromMockProvider(
         from: filters.from ? new Date(filters.from) : undefined,
         to: filters.to ? new Date(filters.to) : undefined,
         query: filters.query,
+        order: filters.order,
         page: filters.page || 1,
         pageSize: filters.pageSize || PAGE_SIZES.EVENTS,
     })
@@ -239,6 +284,7 @@ async function fetchEventsFromTicketmasterLive(
         from: filters.from ? new Date(filters.from) : undefined,
         to: filters.to ? new Date(filters.to) : undefined,
         query: filters.query,
+        order: filters.order,
         page: filters.page || 1,
         pageSize: filters.pageSize || PAGE_SIZES.EVENTS,
     })
@@ -293,31 +339,53 @@ async function fetchEventFromTicketmasterLive(
     return mapProviderEventToEvent(providerEvent, 'ticketmaster')
 }
 
+/** PostgREST answers at most this many rows per request, whatever the query asks for. */
+export const CITY_PAGE_SIZE = 1000
+/** A backstop against a runaway loop; 40 pages is 40,000 rows. */
+const CITY_MAX_PAGES = 40
+
+/**
+ * Collects the distinct, trimmed, sorted city names from a source that answers one page at a
+ * time. A single unpaged request is silently cut at CITY_PAGE_SIZE rows, which on real data
+ * ended the city list part-way through the alphabet.
+ */
+export async function collectDistinctCities(
+    fetchPage: (from: number, to: number) => Promise<Array<{ city: string | null }>>,
+    pageSize: number = CITY_PAGE_SIZE,
+    maxPages: number = CITY_MAX_PAGES
+): Promise<string[]> {
+    const cities = new Set<string>()
+    for (let page = 0; page < maxPages; page++) {
+        const rows = await fetchPage(page * pageSize, page * pageSize + pageSize - 1)
+        for (const row of rows) {
+            const city = row.city?.trim()
+            if (city) cities.add(city)
+        }
+        if (rows.length < pageSize) break
+    }
+    return [...cities].sort((a, b) => a.localeCompare(b))
+}
+
 async function fetchCitiesFromDatabase(mode: EventsProviderMode = env.EVENTS_PROVIDER): Promise<string[] | null> {
     if (!isSupabaseConfigured()) return null
 
     const provider = getDatabaseProviderFilter(mode)
-    if (!provider) {
-        const { data, error } = await supabase.from('venues').select('city').order('city')
+
+    // Every provider: the venues table is the short list (one row per room). A single provider:
+    // events carry their own city, so no venue-id list has to travel in the URL.
+    return collectDistinctCities(async (from, to) => {
+        const { data, error } = provider
+            ? await supabase
+                  .from('events')
+                  .select('city')
+                  .eq('provider', provider)
+                  .order('city')
+                  .order('id')
+                  .range(from, to)
+            : await supabase.from('venues').select('city').order('city').order('id').range(from, to)
         if (error) throw error
-
-        return [...new Set((data || []).map(row => row.city).filter(Boolean))].sort((a, b) => a.localeCompare(b))
-    }
-
-    const { data: events, error: eventsError } = await supabase
-        .from('events')
-        .select('venue_id')
-        .eq('provider', provider)
-
-    if (eventsError) throw eventsError
-
-    const venueIds = [...new Set((events || []).map(event => event.venue_id).filter(Boolean))] as string[]
-    if (venueIds.length === 0) return []
-
-    const { data, error } = await supabase.from('venues').select('city').in('id', venueIds).order('city')
-    if (error) throw error
-
-    return [...new Set((data || []).map(row => row.city).filter(Boolean))].sort((a, b) => a.localeCompare(b))
+        return data ?? []
+    })
 }
 
 interface ResolveEventsDeps {
@@ -353,7 +421,7 @@ export async function resolveEventsWithDeps(
         }
     }
 
-    if (allowsMockFallback(deps.mode)) {
+    if (allowsMockFallback(deps.mode, deps.supabaseConfigured)) {
         return deps.fetchFromMock(filters)
     }
 
@@ -395,7 +463,7 @@ export async function resolveEventWithDeps(eventId: string, deps: ResolveEventDe
         if (live) return live
     }
 
-    if (allowsMockFallback(deps.mode)) {
+    if (allowsMockFallback(deps.mode, deps.supabaseConfigured)) {
         const mock = await deps.fetchFromMock(eventId)
         if (mock) return mock
     }
@@ -430,10 +498,10 @@ export async function resolveCitiesWithDeps(deps: ResolveCitiesDeps): Promise<st
     if (deps.supabaseConfigured) {
         const fromDb = await deps.fetchFromDatabase()
         if (fromDb && fromDb.length > 0) return fromDb
-        if (fromDb && !allowsMockFallback(deps.mode)) return fromDb
+        if (fromDb && !allowsMockFallback(deps.mode, deps.supabaseConfigured)) return fromDb
     }
 
-    if (allowsMockFallback(deps.mode)) {
+    if (allowsMockFallback(deps.mode, deps.supabaseConfigured)) {
         return Promise.resolve(deps.fetchFromMock())
     }
 

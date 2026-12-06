@@ -8,13 +8,18 @@ interface CardProps {
     hoverable?: boolean
 }
 
+/**
+ * A board panel. Not a card: no radius, no shadow, no glass. Bounded by one
+ * device pixel of rail. Kept under the Card name so existing call sites keep
+ * working while pages migrate to the row contract.
+ */
 export function Card({ children, className, onClick, hoverable }: CardProps) {
     return (
         <div
             className={cn(
-                'glass-card',
-                hoverable && 'transition-all duration-300 hover:border-primary-500/50 hover:shadow-glow cursor-pointer',
-                onClick && 'cursor-pointer',
+                'bg-board border border-rail',
+                (hoverable || onClick) &&
+                'transition-colors duration-150 ease-board hover:bg-board-raised hover:border-rail-strong cursor-pointer',
                 className
             )}
             onClick={onClick}
@@ -24,40 +29,26 @@ export function Card({ children, className, onClick, hoverable }: CardProps) {
     )
 }
 
-interface CardHeaderProps {
+interface CardSectionProps {
     children: ReactNode
     className?: string
 }
 
-export function CardHeader({ children, className }: CardHeaderProps) {
+export function CardHeader({ children, className }: CardSectionProps) {
     return (
-        <div className={cn('px-5 py-4 border-b border-surface-700/50', className)}>
+        <div className={cn('px-4 py-3 border-b border-rail', className)}>
             {children}
         </div>
     )
 }
 
-interface CardContentProps {
-    children: ReactNode
-    className?: string
+export function CardContent({ children, className }: CardSectionProps) {
+    return <div className={cn('p-4', className)}>{children}</div>
 }
 
-export function CardContent({ children, className }: CardContentProps) {
+export function CardFooter({ children, className }: CardSectionProps) {
     return (
-        <div className={cn('p-5', className)}>
-            {children}
-        </div>
-    )
-}
-
-interface CardFooterProps {
-    children: ReactNode
-    className?: string
-}
-
-export function CardFooter({ children, className }: CardFooterProps) {
-    return (
-        <div className={cn('px-5 py-4 border-t border-surface-700/50', className)}>
+        <div className={cn('px-4 py-3 border-t border-rail', className)}>
             {children}
         </div>
     )

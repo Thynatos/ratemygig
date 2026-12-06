@@ -13,12 +13,14 @@
 - `useUploadReviewPhotos`: 3s throttle
 - `useToggleAttendance`: 2s throttle
 - `useCreateSetlist`: 5s throttle
+- `useImportSetlist`: 3s throttle (Sprint 8; one setlist.fm quota is shared by every user)
 - **Remaining risk**: Client-side only; a determined user can bypass. Server-side rate limiting via Supabase Edge Functions would be more robust.
 
 ### API Key Exposure
 - **Risk**: `VITE_TICKETMASTER_API_KEY` is embedded in the client bundle
 - **Location**: `apps/web/src/shared/lib/env.ts`, `ticketmaster-browser-provider.ts`
 - **Mitigation**: Ticketmaster API has its own rate limits, but a proxy through Supabase Edge Functions would be safer
+- **Pattern now exists (Sprint 8)**: `supabase/functions/setlist-import` keeps the setlist.fm key in Edge Function secrets, verifies the caller's session in code, and is unit-tested from vitest through injected dependencies. The deferred TM proxy can copy it.
 
 ### RLS Gaps
 - **Concern**: Review photo access depends on parent review's `is_public` flag — this requires careful RLS policy (defined in `002_rls_policies.sql`) but should be verified against actual Supabase behavior
@@ -334,3 +336,77 @@ The first real production deploy of Sprint 7 finally made G3 testable. Results, 
 
 ### Photos are counted against the review's year
 - `photos_uploaded` joins `review_photos` through the reviews written that year (same window as `reviews_written`), not the photo's own `created_at`, so Wrapped totals reconcile with the review count even for photos uploaded later.
+## Sprint 8 — setlist.fm Import (Notes & Tradeoffs)
+
+### setlist.fm's API terms vs. saving imported setlists — decided: not deploying
+- **Decision (2026-09-24): `setlist-import` is not to be deployed.** Besides the points below, the terms also bar using the API in a product or service that competes with setlist.fm's. The import field has to be removed, hidden, or replaced with a first-party import (paste a list / start from another night of the tour) before `design/overnight-overhaul` merges to main.
+- The [API terms](https://www.setlist.fm/help/terms) allow **non-commercial use only**, require an attribution link "wherever Setlist.fm data is used" (the link each API response carries), and forbid retaining copies of the data beyond short-term caching.
+- Sprint 8 saves imported songs permanently (`songs` / `setlist_songs`) once the user reviews and presses Save. The editor shows setlist.fm's attribution link during review. The saved setlist keeps no record of where it came from: there is no column for a source URL, and `setlists.source` only allows `'manual' | 'verified'`, so imports save as `'manual'`. `SetlistViewer` therefore cannot attribute it afterwards.
+- Options: (a) confirm with setlist.fm that user-reviewed, user-saved setlists are acceptable; (b) add a `source_url` column (plus a `'setlistfm'` source value) in a new migration so the viewer can attribute; (c) leave the feature dark by not setting the secret. Nothing reaches production until `SETLISTFM_API_KEY` is set and the function is deployed.
+
+### Encore numbering collapses to a boolean
+- setlist.fm numbers encores (1, 2, …) but `setlist_songs.is_encore` is a boolean, so a second encore reads as part of the first. Play order and positions are preserved exactly.
+
+### Tape and unnamed entries are dropped
+- The normalizer skips `tape: true` entries (intro/outro music played from a recording) and unnamed placeholder songs. Positions are renumbered in play order over what remains, so an import can be shorter than the setlist.fm page.
+
+### Artist matching is by name
+- setlist.fm identifies artists by MusicBrainz id, and `artists` only stores Ticketmaster ids, so matching compares names. It ignores case, accents, punctuation and a leading "the", and accepts a billing that extends the name with a joiner ("Bruce Springsteen" ↔ "Bruce Springsteen & The E Street Band"). Aliases and renamed acts (P!nk / Pink) read as mismatches; those setlists can still be entered by hand.
+- Candidates are the event's `event_artists` links (with ids). An event with no links falls back to its `lineup` names, and those songs save with `artist_id` NULL.
+
+### The date check is advisory
+- A setlist dated more than a day from the gig's UTC start date shows a "make sure it's the same night" line in the editor, but the import still goes through. Venue time zones aren't stored, so a tighter check would flag legitimate late shows.
+
+### One quota, client-side limit only
+- A single setlist.fm key serves every user. The only per-user throttle is the client-side 3 s limiter, so a signed-in user could script the function and drain the daily quota (about 1,440 requests on a starter key). Server-side rate limiting stays deferred (SPRINTS.md "Deferred / rejected").
+
+### Pre-existing save-path bugs fixed because the import depends on them
+- `useCreateSetlist` / `useAddSong` looked songs up with `.is('artist_id', <uuid>)`, which PostgREST rejects (HTTP 400 PGRST100, verified against the live project). The error was ignored, so every artist-scoped lookup "missed" and the insert then hit `UNIQUE(name, artist_id)`. This stayed latent because `SetlistPage` never passed an `artistId` (it does now; see item 2 below); imports always do. Both hooks now go through `getOrCreateSongId` (`songs.ts`), which uses `eq` for artist-scoped lookups, `limit(1)` where NULL-artist names can repeat, and a re-read after losing a `23505` race. The logic is unit-tested via `getOrCreateSongIdWithDeps`.
+- The create path wrote the setlist row first and its songs one at a time, so a mid-save failure left a partial setlist and `UNIQUE(event_id, user_id)` then blocked the retry. Song ids are now resolved first, the songs go in as one bulk insert, and the setlist row is deleted if that insert fails.
+- The editor swallowed save errors, including the rate limiter's own message. They now raise a toast (`setlistSaveErrorMessage`, which never shows the raw database text).
+- Editor layout: song names were centred in their rows (`.row-body`'s `justify-center` applied along the row axis), and both input rows were about 200 px wide because `flex-1` landed on the inner `<input>` rather than `Input`'s wrapper. Both are fixed; the editor sits behind sign-in, which is likely why the design finish review missed them.
+
+### Toasts are new, errors-only, and persistent
+- `ToastProvider` (`shared/components/ui/Toast.tsx`) + `useToast` (`shared/hooks/useToast.ts`). Toasts stay until dismissed or replaced by id, because errors that time out get missed. Their owner dismisses them on unmount, as the setlist editor does. At most three show at once. Only an `error` tone exists; add others when a real caller needs one.
+
+### New issues found in Sprint 8 (verified; not fixed, outside the sprint)
+1. ~~**SetlistEditor edit mode discards song changes.**~~ — FIXED. It rendered Encore/Debut/reorder/remove controls, but "Save changes" called `useUpdateSetlist`, which only wrote `notes`/`source`. **Resolved:** editor rows now carry their `setlist_songs` id, and "Save changes" passes the edited list to `useUpdateSetlist` as `songs`. The mutation still takes one `setlistMutationLimiter` token and updates the owner's `setlists` row first. It then deletes the rows the editor dropped and updates changed ones by id (`position`, `is_encore`, `is_debut`). Every write is scoped to the setlist and goes through the existing owner-only `setlist_songs` RLS. The writes come from `diffSetlistSongs` (`setlists.ts`, unit-tested), which diffs against the rows as they are at save time, so retrying a save that stopped halfway carries on from where it stopped.
+   - **`UNIQUE(setlist_id, song_id, position)`** can only collide between two plays of one song (a reprise), and swapping two of those fails in either order. Repeated songs that move are parked above every current and target position first. A test replays the writes against the constraint for every reorder and single removal of a five-play set that repeats two songs.
+   - **`useRemoveSong` / `useReorderSongs` weren't reused.** They share the 5 s limiter with `useUpdateSetlist`, so a second call in one save is refused. `useRemoveSong` also removes one row per call and ignores its renumbering errors, and `useReorderSongs` writes in list order, which would hit the constraint above. They still have no callers (item 3).
+   - Edit mode still can't add songs. `diffSetlistSongs` throws on an entry with no saved row instead of dropping it, so offering "Add a song" in edit mode fails loudly until inserts are handled.
+   - Not run against the live database: the editor is sign-in only. The Supabase calls were checked with a stubbed client: one read, the owner-checked `setlists` update, one delete, then the ordered updates.
+2. ~~**Hand-entered songs never count in artist song stats.**~~ — FIXED for single-act gigs. `SetlistPage` passed no `artistId`, so typed songs were created with `artist_id` NULL, and `get_artist_song_stats` requires `s.artist_id = p_artist_id`. **Resolved:** the page now passes `soleArtistId(eventArtists, lineup)` (`setlistImport.ts`): the event's only linked artist, as long as the line-up names no other act. Typed songs are filed under that artist and the song search is scoped to it. `scopeToArtist` (`songs.ts`) serves both the get-or-create lookup and `useSongSearch`, so a picked song always comes from the scope new songs are created in. After an import, the matched artist takes over for both. "Add the setlist" shows as busy until the event and its artists have loaded, so a slow lookup can't save songs unfiled. If the lookup fails outright, songs save unfiled, as before.
+   - **Shared bills and festivals stay unfiled (NULL), by decision.** Filing under the headliner would misfile them. On 2026-09-24 all four multi-artist events in the live DB were festivals with co-headliners (e.g. "London Calling Festival": Arctic Monkeys, Foo Fighters, Harry Styles), so `billing_order` 1 is arbitrary and a Foo Fighters set would count for Arctic Monkeys. A picker in the editor would be correct but has nowhere to keep the choice. `setlists` has no artist column, and `UNIQUE(event_id, user_id)` allows one setlist per person per festival anyway. Unfiled songs are missing from stats; misfiled ones would make them wrong. If festival stats matter, add `setlists.artist_id` (a live-DB migration) and the picker together.
+   - With no artist, the search now offers only unfiled songs; it used to offer every artist's. A festival setlist therefore can't pick up another act's song that has the same name.
+   - **No backfill was needed.** The live `songs`, `setlists` and `setlist_songs` tables were empty on 2026-09-24 (anon count; all three are publicly readable). If unfiled songs exist by the time this merges, setting `songs.artist_id` won't work as a backfill. `getOrCreateSongId` reuses an unfiled song by name, so one NULL row can appear in setlists by different artists, and those `setlist_songs` rows would need re-pointing to per-artist songs.
+3. **`useCreateSong` (no callers)** upserts with `ignoreDuplicates` then calls `.single()`, which fails with PGRST116 whenever the song already exists. `useAddSong`, `useRemoveSong` and `useReorderSongs` have no callers either.
+4. ~~**Not-found pages for malformed ids still take ~4–6 s.**~~ — FIXED. PostgREST answers a non-UUID id with HTTP 400 `22P02`, which `retryUnlessNotFound` retried twice (1 s + 2 s backoff). **Resolved:** `22P02` is now definitive alongside `PGRST116` (unit-tested in `queryClient.test.ts`), so each detail query makes one request. Run on their own, the three not-found e2e tests went from 4.4–5.4 s to 1.5–2.7 s each, and in full-suite runs the heading assertion takes ~1 s. They are back on Playwright's default 5 s timeout and passed 33 of 33 times across eight full-suite runs and one repeat run.
+5. **Pressed controls are amber** (editor Encore/Debut chips, review tag chips, follow and attendance buttons). DESIGN.md §3 says a confirmed state is "a filled bone mark, not a colour", and §7.7 keeps amber for the live fact, a score and the primary action. The built system is consistent with itself, so this is a design decision to make, not a bug; imports make it more visible (every imported encore shows an amber chip).
+6. **Nightly ingest has failed every run since at least 2026-09-18.** First cause: the `TICKETMASTER_API_KEY` and `SUPABASE_SERVICE_ROLE_KEY` repo secrets were missing (set 2026-09-24; a first attempt through `gh secret set` saved empty values, so they were re-entered in the GitHub web UI). Second cause, hidden behind the first since the initial commit: `ticketmaster-provider.ts` sent dates with milliseconds (`...:26.972Z`), which the Discovery API rejects (DIS1015). **Fix:** PR #5 (`fix/ingest-ticketmaster-dates`, `toTicketmasterDateTime`). A workflow run from that branch got past the Ticketmaster call and saved 434 events and 404 venues within 8½ minutes. Runs on `main` keep failing until PR #5 merges; it closes issue #4.
+7. **E2E depends on live Supabase latency.** In one of three full runs this session, six tests timed out on loading states; the other two were 25/25.
+8. **Planning-doc drift.** Sprint 11 shipped (`9f2c8a3`) but isn't in the SPRINTS.md status table. Sprint 9's spec names `016_push_subscriptions.sql`, but migrations 016–018 exist, so the next free number is 019.
+9. **An empty setlist page shows two amber primary buttons.** Signed in, with no setlist yet, `SetlistPage` renders "Add the setlist" as a primary `Button` both in the board header's action slot and in the empty state, under the amber date strip. DESIGN.md §7.7 allows one primary action per screen; the empty-state button (or the header one) should be secondary. Found 2026-09-24 while fixing item 2.
+10. **Festival setlists count for every act on the bill.** `get_song_stats` and `get_artist_setlist_stats` reach artists through `event_artists`, so a festival setlist credits its plays and its setlist count to every artist on that event. This is the same "whose set is it" gap as item 2's festival decision; a `setlists.artist_id` column (live-DB migration) would fix both. Found 2026-09-24 while fixing item 2.
+
+## Release walk against live data (2026-12-06)
+
+Walked Discover, search, event/venue pages and the venue chart with `VITE_EVENTS_PROVIDER=all` against the live Ticketmaster rows (22k+ events, 2.6k venues). Nothing before this had run the UI on real data.
+
+### Fixed in the release branch
+- **City list stopped at "Franklin".** One unpaged `venues` request is cut at PostgREST's 1,000 rows, so New York, Los Angeles and Nashville were missing from the picker and the venues filter. Cities are now collected page by page (`collectDistinctCities`) and trimmed; padded copies (`" Long Beach"`) were separate entries. 926 cities now.
+- **Search matched event names only** although the box says "Artist, venue or gig" ("Bluebird" found nothing in Nashville). It now also matches gigs at a room whose name matches (`buildEventSearchFilter`, at most 100 rooms per search).
+- **Discover listed oldest first and never filtered the past.** Now upcoming by default (from the current hour), with `?when=past` (latest first). Mock mode keeps the unfiltered demo catalogue.
+- **"Most logged this week" ranked every upcoming gig**, so with no activity it listed tonight's. It is now "Most planned" and only shows gigs someone planned or reviewed. The trending and recommended rails also filter by provider, so a mock-mode build no longer links Ticketmaster gigs that answer "No such gig".
+- **City picker** fell back to the first city alphabetically and could not stay on "Everywhere".
+- **A gig that already started today was labelled "Tonight".**
+
+### Still open
+- **Times render in the viewer's time zone.** Ingest stores Ticketmaster's UTC `dateTime`, and the venue's zone is not stored. A viewer in the gig's own zone sees the right day and time; someone in Istanbul sees a Sunday 9 pm Nashville show as Monday 05:00. Fix: persist TM `dates.timezone` on venues/events (migration + ingest change) and format with it.
+- **The demo catalogue is in the production database.** 18 fictional gigs and the seed review (Brixton Academy tops the venue chart). `packages/db/cleanup/001_remove_mock_seed.sql` removes them (read first: it cascades to reviews; dry-run by default).
+- **Padded names.** Venue/artist/city values stored before the ingest trim are still padded in the DB. The picker trims for display, but the city filter is an exact case-insensitive match, so a padded-city event doesn't match the trimmed name. Needs an `UPDATE ... SET city = btrim(city)` (check unique constraints first).
+- **Search doesn't cover support acts.** It matches the gig name and the room; the `lineup` JSON isn't searchable through PostgREST filters. A `search_events` RPC would fix that.
+- **Room search is capped at 100 rooms per term.** The room ids travel in the URL; a generic term ("hall", "club") only finds gigs at the first 100 matching rooms (plus any gig whose name matches). PostgREST's `or` on this project can't reference embedded `venues.name` (tested 2026-12-06: PGRST100), so the fix is a `search_events` RPC.
+- **City paging assumes the server returns full pages.** It stops at the first short page; a PostgREST `max-rows` set below 1,000 would cut the list. Supabase's default is 1,000. A `get_event_cities` RPC would remove the assumption.
+- **The city list costs three requests** (one per 1,000 venues) before the 30-minute cache. A `get_event_cities` RPC (migration) would make it one.
+- **"Most planned" is empty** until users plan or review gigs; the section hides itself.
+- **Design feedback never answered:** on 2026-08-22 the user said the original UI "doesnt look bad but it should have more life in it". The Board redesign came after that and was not reviewed against it.

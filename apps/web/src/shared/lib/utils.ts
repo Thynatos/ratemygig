@@ -1,4 +1,4 @@
-import { format, formatDistanceToNow, parseISO, isValid } from 'date-fns'
+import { format, formatDistanceToNow, parseISO, isValid, isToday, isTomorrow, isPast } from 'date-fns'
 import { z } from 'zod'
 import { captureException } from './monitoring'
 
@@ -27,6 +27,25 @@ export function formatRelativeTime(date: string | Date): string {
     const d = typeof date === 'string' ? parseISO(date) : date
     if (!isValid(d)) return 'Unknown'
     return formatDistanceToNow(d, { addSuffix: true })
+}
+
+/**
+ * Human label for when a gig is. Used in board headers and row meta, where
+ * "Tonight" carries more than a date does.
+ */
+export function whenLabel(date: string | Date): string {
+    const d = typeof date === 'string' ? parseISO(date) : date
+    if (!isValid(d)) return 'Date to be confirmed'
+    if (isToday(d)) return 'Tonight'
+    if (isTomorrow(d)) return 'Tomorrow'
+    if (isPast(d)) {
+        return d.toLocaleDateString('en-GB', {
+            day: 'numeric',
+            month: 'long',
+            year: 'numeric',
+        })
+    }
+    return d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })
 }
 
 /**
@@ -126,14 +145,14 @@ export function getCityDisplayName(city: string, country?: string): string {
 }
 
 /**
- * Get rating color based on value
+ * Colour for a rating value.
+ *
+ * Amber means "this was rated" (DESIGN.md §3) — it is not a temperature scale,
+ * so a low score is quiet rather than red. Red is reserved for genuine failure
+ * states, and a two-star gig is not a failure.
  */
 export function getRatingColor(rating: number): string {
-    if (rating >= 4.5) return 'text-green-400'
-    if (rating >= 3.5) return 'text-lime-400'
-    if (rating >= 2.5) return 'text-yellow-400'
-    if (rating >= 1.5) return 'text-orange-400'
-    return 'text-red-400'
+    return rating >= 3 ? 'text-strip' : 'text-bone-dim'
 }
 
 /**

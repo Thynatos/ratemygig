@@ -12,12 +12,30 @@ interface Env {
     SENTRY_RELEASE: string | null
 }
 
+/**
+ * Which events the app shows. An explicit `VITE_EVENTS_PROVIDER` always wins. Left unset, a
+ * production build that has Supabase credentials shows the real data (`all`): an unset variable
+ * there is an oversight, and the alternative is an empty Discover over the demo catalogue's
+ * long-past dates. Everything else (local dev, CI, a build with no Supabase) stays on `mock`.
+ */
+export function resolveEventsProvider(
+    raw: string | undefined,
+    context: { isProduction: boolean; hasSupabase: boolean }
+): EventsProviderMode {
+    const value = raw?.trim().toLowerCase()
+    if (value === 'ticketmaster') return 'ticketmaster'
+    if (value === 'all') return 'all'
+    if (value === 'mock') return 'mock'
+    return context.isProduction && context.hasSupabase ? 'all' : 'mock'
+}
+
 function getEnv(): Env {
     const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string
     const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string
-    const rawProvider = ((import.meta.env.VITE_EVENTS_PROVIDER as string) || 'mock').toLowerCase()
-    const eventsProvider: EventsProviderMode =
-        rawProvider === 'ticketmaster' ? 'ticketmaster' : rawProvider === 'all' ? 'all' : 'mock'
+    const eventsProvider = resolveEventsProvider(import.meta.env.VITE_EVENTS_PROVIDER as string | undefined, {
+        isProduction: Boolean(import.meta.env.PROD),
+        hasSupabase: Boolean(supabaseUrl && supabaseAnonKey),
+    })
     const ticketmasterApiKey = import.meta.env.VITE_TICKETMASTER_API_KEY as string | undefined
 
     if (import.meta.env.PROD) {

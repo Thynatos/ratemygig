@@ -92,6 +92,60 @@ describe('event resolver policy', () => {
         expect(fetchFromMock).not.toHaveBeenCalled()
     })
 
+    it('answers an empty list in all mode when the database is there and has nothing, instead of the demo catalogue', async () => {
+        const fetchFromMock = vi.fn().mockResolvedValue({
+            data: [{ id: 'mock-event' }],
+            count: 1,
+            page: 1,
+            pageSize: 12,
+            hasMore: false,
+        })
+        const empty = { data: [], count: 0, page: 1, pageSize: 12, hasMore: false }
+
+        const result = await resolveEventsWithDeps(
+            { page: 1, pageSize: 12, query: 'Taylor Swift' },
+            {
+                mode: 'all',
+                supabaseConfigured: true,
+                fetchFromDatabase: vi.fn().mockResolvedValue(empty),
+                fetchFromTicketmasterLive: vi.fn().mockResolvedValue(null),
+                fetchFromMock,
+            }
+        )
+
+        expect(result).toEqual(empty)
+        expect(fetchFromMock).not.toHaveBeenCalled()
+    })
+
+    it('still falls back to the demo catalogue in all mode when there is no database', async () => {
+        const mockResponse = { data: [{ id: 'mock-event' }], count: 1, page: 1, pageSize: 12, hasMore: false }
+
+        const result = await resolveEventsWithDeps(
+            { page: 1, pageSize: 12 },
+            {
+                mode: 'all',
+                supabaseConfigured: false,
+                fetchFromDatabase: vi.fn().mockResolvedValue(null),
+                fetchFromTicketmasterLive: vi.fn().mockResolvedValue(null),
+                fetchFromMock: vi.fn().mockResolvedValue(mockResponse),
+            }
+        )
+
+        expect(result).toEqual(mockResponse)
+    })
+
+    it('throws for a missing event in all mode when the database is there, rather than serving a demo one', async () => {
+        await expect(
+            resolveEventWithDeps('b0000003-0000-4000-8000-000000000001', {
+                mode: 'all',
+                supabaseConfigured: true,
+                fetchFromDatabase: vi.fn().mockResolvedValue(null),
+                fetchFromTicketmasterLive: vi.fn().mockResolvedValue(null),
+                fetchFromMock: vi.fn().mockResolvedValue({ id: 'mock-event' }),
+            })
+        ).rejects.toThrow('Event not found')
+    })
+
     it('throws for missing event in ticketmaster mode without mock fallback', async () => {
         await expect(
             resolveEventWithDeps('missing-event', {

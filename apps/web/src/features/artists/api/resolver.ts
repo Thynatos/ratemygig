@@ -91,10 +91,10 @@ export async function resolveArtistsWithDeps(search: string | undefined, deps: R
     if (deps.supabaseConfigured) {
         const fromDb = await deps.fetchFromDatabase(search, page, pageSize)
         if (fromDb && fromDb.data.length > 0) return fromDb
-        if (fromDb && !allowsMockFallback(deps.mode)) return fromDb
+        if (fromDb && !allowsMockFallback(deps.mode, deps.supabaseConfigured)) return fromDb
     }
 
-    if (allowsMockFallback(deps.mode)) {
+    if (allowsMockFallback(deps.mode, deps.supabaseConfigured)) {
         const mockData = await deps.fetchFromMock(search)
         return { data: mockData, hasMore: false }
     }
@@ -130,7 +130,7 @@ export async function resolveArtistWithDeps(artistId: string, deps: ResolveArtis
         if (fromDb) return fromDb
     }
 
-    if (allowsMockFallback(deps.mode)) {
+    if (allowsMockFallback(deps.mode, deps.supabaseConfigured)) {
         const fromMock = await deps.fetchFromMock(artistId)
         if (fromMock) return fromMock
     }
@@ -205,10 +205,10 @@ export async function resolveArtistEventsWithDeps(artistId: string, deps: Resolv
     if (deps.supabaseConfigured) {
         const fromDb = await deps.fetchFromDatabase(artistId)
         if (fromDb && fromDb.length > 0) return fromDb
-        if (fromDb && !allowsMockFallback(deps.mode)) return fromDb
+        if (fromDb && !allowsMockFallback(deps.mode, deps.supabaseConfigured)) return fromDb
     }
 
-    if (allowsMockFallback(deps.mode)) {
+    if (allowsMockFallback(deps.mode, deps.supabaseConfigured)) {
         return deps.fetchFromMock(artistId)
     }
 
