@@ -8,10 +8,12 @@ import { ErrorBoundary } from '@/shared/components/ErrorBoundary'
 import { ToastProvider } from '@/shared/components/ui/Toast'
 import { queryClient } from '@/shared/lib/queryClient'
 import { initMonitoring } from '@/shared/lib/monitoring'
+import { registerServiceWorker } from '@/app/registerServiceWorker'
 import App from '@/app/App'
 import './index.css'
 
 initMonitoring()
+registerServiceWorker()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

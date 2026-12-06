@@ -24,6 +24,7 @@
     "noUncheckedSideEffectImports": true,
     "types": [
       "vite/client",
+      "vite-plugin-pwa/client",
       "vitest/globals"
     ],
     "baseUrl": ".",
@@ -47,5 +48,8 @@
   },
   "include": [
     "src"
+  ],
+  "exclude": [
+    "src/sw.ts"
   ]
 }
