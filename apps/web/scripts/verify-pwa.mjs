@@ -4,6 +4,9 @@
 //   npm run build ; npm run preview        (serves dist on :4173)
 //   node scripts/verify-pwa.mjs            (BASE_URL defaults to http://localhost:4173)
 //   $env:BASE_URL = 'https://<preview-host>' ; node scripts/verify-pwa.mjs
+// `vite preview` sends none of vercel.json's headers, so a local run cannot see a
+// Content-Security-Policy problem; against a deployed URL the CSP check at the
+// end is meaningful. Any console message about a blocked resource fails the run.
 // `vite preview` falls back to index.html for unknown paths, so an /api/* page
 // proves nothing by itself; what is checked is whether the WORKER answered it.
 import { chromium } from '@playwright/test'
@@ -19,6 +22,12 @@ const browser = await chromium.launch()
 try {
     const context = await browser.newContext({ serviceWorkers: 'allow' })
     const page = await context.newPage()
+    const cspMessages = []
+    page.on('console', message => {
+        if (/content security policy|refused to (load|connect|execute|create a worker)/i.test(message.text())) {
+            cspMessages.push(message.text())
+        }
+    })
 
     const manifestHref = await (async () => {
         await page.goto(`${BASE_URL}/`, { waitUntil: 'load' })
@@ -95,6 +104,7 @@ try {
     check(precached.length > 0 && !precached.some(path => path.startsWith('/api')), 'precache holds no /api/* entry', `${precached.length} entries`)
     check(!precached.some(path => path.endsWith('.map')), 'precache holds no sourcemaps')
     check(!precached.includes('/og-fallback.png'), 'precache leaves out og-fallback.png')
+    check(cspMessages.length === 0, 'no Content-Security-Policy violations were logged', cspMessages.join(' | '))
 } finally {
     await browser.close()
 }

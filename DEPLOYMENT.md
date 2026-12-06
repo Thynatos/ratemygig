@@ -681,7 +681,7 @@ platform. `VAPID_SUBJECT` is the contact push services use to reach you: a `mail
 | Method | `POST` |
 | URL | `https://lpfyzjfqyyrdknzgxoul.supabase.co/functions/v1/send-push` |
 | HTTP Headers | keep `Content-Type: application/json`; add `x-webhook-secret` = the secret from step 3 |
-| Timeout | `5000` ms (the default 1000 ms is shorter than a push round trip) |
+| Timeout | `5000` ms (a push round trip to the browser vendors can take a few seconds) |
 
 The function checks only `x-webhook-secret` (`verify_jwt = false` in `supabase/config.toml`),
 and refuses every request when `PUSH_WEBHOOK_SECRET` is unset.

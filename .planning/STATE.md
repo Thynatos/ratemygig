@@ -85,7 +85,7 @@
 - Sprint 8: "Import from setlist.fm" in SetlistEditor (create mode): `useImportSetlist` → `setlistImportSchema` Zod boundary → pure `mapSetlistImport` (name-based artist match against `event_artists` with `lineup` fallback, play-order positions, encore flags, same-night check) → prefilled list with setlist.fm attribution link; saves through the existing `useCreateSetlist` (limits unchanged) plus a new 3 s client import limiter
 - Sprint 8: song get-or-create fixed and shared (`getOrCreateSongId`: `eq` not `is` for artist ids, `limit(1)`, `23505` race re-read); `useCreateSetlist` resolves songs first, bulk-inserts `setlist_songs`, and deletes the setlist row if that insert fails
 - Sprint 8: `ToastProvider` / `useToast` (errors only, persistent until dismissed or replaced, max 3, struck rule on the board); failure toasts for not found / artist mismatch / quota / invalid link / empty setlist / save errors
-- Sprint 9 (on `feat/pwa-push`, undeployed): installable PWA (vite-plugin-pwa, `injectManifest`, app-shell precache, public-Storage-image cache, autoUpdate), migration 019 `push_subscriptions` (owner-only RLS), per-browser push opt-in in PreferencesForm, Edge Function `send-push` (webhook secret, per-type opt-out re-check, 404/410 pruning, push-service allowlist); 710 unit tests, lint 0/0
+- Sprint 9 (on `feat/pwa-push`, undeployed): installable PWA (vite-plugin-pwa, `injectManifest`, app-shell precache, public-Storage-image cache, autoUpdate), migration 019 `push_subscriptions` (owner-only RLS), per-browser push opt-in in PreferencesForm, Edge Function `send-push` (webhook secret, per-type opt-out re-check, 404/410 pruning, push-service allowlist); 736 unit tests, lint 0/0
 - 450 unit tests passing, 0 lint errors, 0 lint warnings
 
 ## Decisions
