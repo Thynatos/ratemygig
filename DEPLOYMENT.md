@@ -285,7 +285,7 @@ cards rendered generic tags after Sprint 10 while every check looked green.
 |---|---|---|---|
 | `VITE_SUPABASE_URL` | Browser bundle | Yes | App falls back to placeholder URL; auth and all data features silently dead |
 | `VITE_SUPABASE_ANON_KEY` | Browser bundle | Yes | Same as above |
-| `VITE_EVENTS_PROVIDER` | Browser bundle | **Yes in production: set `all`** | Defaults to `mock`: the 18 demo gigs (all in the past) and no real events. See [Events provider in production](#events-provider-in-production) |
+| `VITE_EVENTS_PROVIDER` | Browser bundle | Recommended: set `all` explicitly | Unset defaults to `all` in a production build that has Supabase credentials, and to `mock` (the 18 past demo gigs) everywhere else. See [Events provider in production](#events-provider-in-production) |
 | `VITE_TICKETMASTER_API_KEY` | Browser bundle | No | Live TM search disabled |
 | `VITE_SENTRY_DSN` | `shared/lib/monitoring.ts` | Recommended | Monitoring silently off — production errors invisible again |
 | `VITE_SENTRY_ENVIRONMENT` | Sentry init | No | Defaults to `production`/`development` from build mode |
@@ -484,12 +484,15 @@ static TTFs (SIL OFL), subset with fonttools to ASCII + Latin-1 + punctuation +
 
 | Value | Discover shows | Use |
 |---|---|---|
-| `mock` (default) | The 18 bundled demo gigs, unfiltered by date | Local dev, e2e |
+| `mock` (default in dev and CI) | The 18 bundled demo gigs, unfiltered by date | Local dev, e2e |
 | `all` | Every provider row in Supabase (the nightly Ticketmaster ingest), upcoming by default with a Past toggle | **Production** |
 | `ticketmaster` | Only `provider = ticketmaster` rows, never mock | Works, but 404s the demo gigs that carry the seed review |
 
-Set it to `all` for Production **and** Preview, then redeploy. Do this before (or with) merging
-the redesign: its Discover is upcoming-only, and the mock catalogue is entirely in the past.
+Set it to `all` for Production **and** Preview, then redeploy. If it is left unset, a production build
+with Supabase credentials now defaults to `all` anyway (`resolveEventsProvider` in `shared/lib/env.ts`), so
+an oversight can't leave Discover empty; set `mock` or `ticketmaster` explicitly to override. The
+redesign's Discover is upcoming-only and the mock catalogue is entirely in the past, which is why `mock`
+must not be the production default.
 
 The migration-006 demo catalogue (18 gigs, 8 venues, 12 artists, one seed review) is also in the
 production database. With `all` its gigs appear in the Past list and the seed review tops the
