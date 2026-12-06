@@ -16,3 +16,12 @@ enabled = true
 verify_jwt = false
 import_map = "./functions/setlist-import/deno.json"
 entrypoint = "./functions/setlist-import/index.ts"
+
+[functions.send-push]
+enabled = true
+# Called by a Database Webhook on notifications INSERT, which carries no user
+# JWT. The function refuses every request that lacks the shared secret in the
+# x-webhook-secret header (PUSH_WEBHOOK_SECRET) and fails closed when it is unset.
+verify_jwt = false
+import_map = "./functions/send-push/deno.json"
+entrypoint = "./functions/send-push/index.ts"

@@ -387,6 +387,51 @@ The first real production deploy of Sprint 7 finally made G3 testable. Results, 
 9. **An empty setlist page shows two amber primary buttons.** Signed in, with no setlist yet, `SetlistPage` renders "Add the setlist" as a primary `Button` both in the board header's action slot and in the empty state, under the amber date strip. DESIGN.md §7.7 allows one primary action per screen; the empty-state button (or the header one) should be secondary. Found 2026-09-24 while fixing item 2.
 10. **Festival setlists count for every act on the bill.** `get_song_stats` and `get_artist_setlist_stats` reach artists through `event_artists`, so a festival setlist credits its plays and its setlist count to every artist on that event. This is the same "whose set is it" gap as item 2's festival decision; a `setlists.artist_id` column (live-DB migration) would fix both. Found 2026-09-24 while fixing item 2.
 
+## Sprint 9 — PWA + Web Push (Notes & Tradeoffs)
+
+Code only: nothing below is live. The worker, manifest and icons deploy with the web app; push stays dark until the steps in DEPLOYMENT.md → "PWA + Web Push" are done.
+
+### A new build reloads the page, which can interrupt a half-written review
+- `registerType: 'autoUpdate'` with `skipWaiting()`/`clientsClaim()` makes a new worker take over as soon as it installs, and the page reloads when it activates. That is deliberate: once the old worker's precache is cleaned up, a tab still running the old build would fail on its next lazy route chunk (hashed files from the old build are gone). The cost is that a reload can land while someone is typing a review.
+- The update check runs on a full page load, and also when a push wakes the worker if its script is more than 24 h old, so an open tab can be reloaded by a push that arrives after a deploy. Drafts exist (`reviews.status = 'draft'`) but nothing autosaves a half-typed form.
+- The alternative is prompt-for-update (a Board-styled "new version, reload" strip). It avoids the interruption but leaves a tab on the old shell until the user acts, and an installed phone app may never be fully closed, which is the stranded-on-a-stale-shell failure this setup avoids. Revisit if the interruption is ever reported.
+- Emergency lever: `selfDestroying: true` in the `VitePWA` options, then deploy. The next visit replaces the worker with one that unregisters itself.
+
+### Push opt-in is per browser, and what that means for opting out
+- The `push_subscriptions` row is the opt-in; there is no `notify_push` column (SPRINTS.md → Sprint 9 completion record). Turning the switch off deletes only that browser's row, so a second device keeps receiving until it opts out itself. The toggle reads "on" only when this browser holds a subscription AND this account has the row for its endpoint.
+- **Shared browsers.** A browser subscription outlives sign-out. Sign-out now deletes this browser's row and unsubscribes before calling `signOut()` (RLS needs the session), best effort with a 3 s cap so signing out never hangs. If that fails (offline, expired session) the row stays until the push service answers 404/410 on a later send, so for a while an old account's notifications can still reach a shared browser. Turning push on always starts from a fresh subscription, so two accounts never share an endpoint.
+- **`pushsubscriptionchange` is not handled.** When a browser rotates its subscription, the stored row goes stale and the new subscription has no row. The toggle then reads "off" (the browser has no row for its current endpoint) and the user can switch it on again; the dead row is pruned on the next 404/410. A worker-side resubscribe would need an authenticated call from the worker.
+
+### iOS and iPadOS only deliver push to the installed app
+- Safari 16.4+ supports Web Push only for a site added to the Home Screen and opened from there; in a normal tab `PushManager` does not exist. The row says so on iOS instead of offering a switch. Android and desktop browsers need no install.
+
+### One push per review or comment, ever
+- Migration 013's dedupe index on `notifications(user_id, type, link)` means later comments and reactions on the same review insert no row, so they send no push (Sprint 1 notes above). Push inherits that; per-actor links or grouped copy would change both.
+
+### Fan-out bursts and the function budget
+- Every `notifications` INSERT is one webhook call to `send-push`, and one push per subscription. The first ingest after push is switched on fans one row out to every follower of every new event (the same burst Sprint 2 notes for the in-app list), so a follower of a touring artist can get a stack of pushes at once. The notification `tag` is the row id, so nothing collapses. A per-user digest or a collapse key per `(user, type)` would soften it.
+- Invocations count against the 500 k/month Edge Function ceiling alongside `og-image` crawler hits.
+
+### The sender only contacts known push services
+- Subscription rows are user-supplied and sending means `send-push` POSTs to the stored endpoint, so an arbitrary endpoint would be a blind request primitive. The handler sends only to `PUSH_SERVICE_HOSTS` in `supabase/functions/send-push/payload.ts` (Google FCM, Mozilla autopush, Apple, Windows WNS) and counts the rest as `rejected`; migration 019 additionally requires `https://` and at most 2048 characters. A browser vendor with its own push service has to be added to that list or its users silently get nothing.
+
+### Caching limits
+- **Signed review photos are never cached.** Signed URLs carry a one-hour token (a cache keyed on the URL would never hit) and are private. Public Storage images (avatars, og-cache) use stale-while-revalidate: 50 entries, 7 days. They are cross-origin `<img>` requests, so the cached responses are opaque: a failed fetch cannot be told from a good one, and a cached error is replaced the next time the image revalidates. Chrome also pads opaque responses against the storage quota, which is why the entry cap is low.
+- **Offline is the shell only.** React Query's cache is in memory and Supabase REST/RPC are deliberately not cached, so an offline reload shows the app frame and then each page's normal error state. Showing cached data offline needs a persisted query cache (a separate piece of work with its own privacy questions: signed-in data on disk).
+
+### Things that could not be checked here
+- **Real push delivery.** No push service was contacted. The sender's logic and the worker's parsing are unit-tested against fakes, including the payload round trip between them; the first real send happens after deploy.
+- **`npm:web-push@4.0.0` under Deno.** Deno is not installed on this machine, so `send-push/index.ts` was only syntax-checked. web-push uses `node:https`; if the Edge runtime rejects it, every send logs `push send failed`. Check Edge Functions → send-push → Logs after the first test insert.
+- **Vercel routing.** `/sw.js` and `/manifest.webmanifest` rely on Vercel serving real files before the SPA catch-all rewrite, as `/board.svg`, `/fonts/*` and `/assets/*` already do. Vercel's `vercel.json` reference says it directly ("precedence is given to the filesystem prior to rewrites being applied", under rewrites), and its own `headers` example pairs a `/service-worker.js` `Cache-Control` entry with a `/(.*)` entry, the shape used here; it does not spell out how overlapping `headers` entries merge. Nothing was deployed, so this is documented, not observed. After the first deploy: `node scripts/verify-pwa.mjs` with `BASE_URL` set, and check the response headers of `/sw.js` (CSP still present, `no-cache` added). Deployment-protected previews answer the manifest and worker requests with a login page, so use a public URL.
+- **Playwright e2e never exercises the worker** (`npm run dev` registers none), so `scripts/verify-pwa.mjs` is the only automated check of it and is not part of CI.
+- **CI.** `.github/workflows/ci.yml` only runs for pull requests into `main`, so the Sprint 9 PR (into `design/overnight-overhaul`) gets no run; lint, `tsc -b`, `typecheck:api`, tests and build were run locally instead.
+- No live-schema contract test was added for `push_subscriptions`: the table is not on the live project until 019 is applied.
+
+### Housekeeping
+- The CSP has no `worker-src`, so it falls back to `script-src 'self'`; `/sw.js` is same-origin and satisfies it. Keep `worker-src 'self'` (or leave it unset) if the CSP is tightened. The worker's own `fetch` of Storage images is governed by `connect-src`, which already allows `*.supabase.co`.
+- Adding `vite-plugin-pwa` and the `workbox-*` packages added 240 packages and bumped 23 transitive ones (`@babel/*`, `browserslist`, `caniuse-lite` and similar) in `package-lock.json`.
+- `index.html` keeps `impact-site-verification`; the plugin injects the manifest link, the apple-touch-icon is hand-written.
+
 ## Release walk against live data (2026-12-06)
 
 Walked Discover, search, event/venue pages and the venue chart with `VITE_EVENTS_PROVIDER=all` against the live Ticketmaster rows (22k+ events, 2.6k venues). Nothing before this had run the UI on real data.
