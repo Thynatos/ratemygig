@@ -28,7 +28,7 @@ export const EventCard = memo(function EventCard({ event, friendsGoing }: EventC
     const date = parseISO(event.start_at)
     const valid = isValid(date)
     const past = valid && dateIsPast(date)
-    const tonight = valid && isToday(date)
+    const tonight = valid && !past && isToday(date)
     const time = timeLabel(event.start_at)
 
     const support = event.lineup.slice(1)

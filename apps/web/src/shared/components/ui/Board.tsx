@@ -1,5 +1,5 @@
 import { ReactNode } from 'react'
-import { parseISO, isValid, isToday } from 'date-fns'
+import { parseISO, isValid, isToday, isPast } from 'date-fns'
 import { cn } from '@/shared/lib/utils'
 
 /* ============================================================
@@ -78,7 +78,8 @@ export function DateSlot({ date, className }: DateSlotProps) {
         )
     }
 
-    const tonight = isToday(d)
+    // "Tonight" is for a gig still to come; one that started earlier today is just today's date.
+    const tonight = isToday(d) && !isPast(d)
 
     return (
         <span className={cn('date-slot', tonight && 'date-slot-tonight', className)}>
