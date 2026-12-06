@@ -4,6 +4,7 @@ import {
     useUpdatePreferences,
     useClearPreferences,
 } from '@/features/discovery/api/preferences'
+import { usePushToggle } from '@/features/notifications/api/push'
 import { useGeolocation } from '@/shared/hooks/useGeolocation'
 import { Button } from '@/shared/components/ui/Button'
 import { Input } from '@/shared/components/ui/Input'
@@ -51,19 +52,21 @@ interface ToggleSwitchProps {
     checked: boolean
     onChange: (value: boolean) => void
     label: string
+    disabled?: boolean
 }
 
 /** The same printed switch used everywhere: amber when on, groove when off. */
-function ToggleSwitch({ checked, onChange, label }: ToggleSwitchProps) {
+function ToggleSwitch({ checked, onChange, label, disabled = false }: ToggleSwitchProps) {
     return (
         <button
             type="button"
             role="switch"
             aria-checked={checked}
             aria-label={label}
+            disabled={disabled}
             onClick={() => onChange(!checked)}
             className={cn(
-                'relative shrink-0 w-14 h-7 border transition-colors duration-150 ease-board',
+                'relative shrink-0 w-14 h-7 border transition-colors duration-150 ease-board disabled:opacity-40 disabled:cursor-not-allowed',
                 checked ? 'bg-strip border-strip' : 'bg-groove border-rail-strong'
             )}
         >
@@ -75,6 +78,39 @@ function ToggleSwitch({ checked, onChange, label }: ToggleSwitchProps) {
                 )}
             />
         </button>
+    )
+}
+
+const PUSH_LABEL = 'Push notifications on this device'
+
+/** Opt-in for this browser only; the five switches above decide which events are worth a notification at all. */
+function PushToggleRow() {
+    const { view, isPending, failed, turnOn, turnOff } = usePushToggle()
+
+    return (
+        <li className="flex items-center justify-between gap-4 py-3 last:pb-0">
+            <div>
+                <p className="text-ui text-bone">{PUSH_LABEL}</p>
+                <p className="text-ui-sm text-bone-faint">
+                    {view.kind === 'blocked'
+                        ? view.message
+                        : 'Get these as they happen, even when ratemygig is closed. This browser only.'}
+                </p>
+                {failed && (
+                    <p role="alert" className="text-ui-sm text-struck mt-1">
+                        Couldn't change push notifications. Try again.
+                    </p>
+                )}
+            </div>
+            {view.kind === 'switch' && (
+                <ToggleSwitch
+                    checked={view.checked}
+                    disabled={view.disabled || isPending}
+                    onChange={value => (value ? turnOn() : turnOff())}
+                    label={PUSH_LABEL}
+                />
+            )}
+        </li>
     )
 }
 
@@ -205,6 +241,7 @@ export function PreferencesForm() {
                             />
                         </li>
                     ))}
+                    <PushToggleRow />
                 </ul>
             </div>
         </section>

@@ -298,3 +298,27 @@ export const yearStatsSchema = z.object({
     top_artists: z.array(yearStatEntrySchema),
     top_venues: z.array(yearStatEntrySchema),
 })
+
+// ============================================
+// Web Push
+// ============================================
+
+/** What `PushSubscription.toJSON()` must hold before it is stored (migration 019 enforces the same shape). */
+export const pushSubscriptionSchema = z.object({
+    endpoint: z
+        .string()
+        .max(2048)
+        .refine(value => {
+            try {
+                return new URL(value).protocol === 'https:'
+            } catch {
+                return false
+            }
+        }, 'Expected an https push endpoint'),
+    keys: z.object({
+        p256dh: z.string().min(1),
+        auth: z.string().min(1),
+    }),
+})
+
+export type PushSubscriptionInput = z.infer<typeof pushSubscriptionSchema>

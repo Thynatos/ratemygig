@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, ReactNode } fro
 import { User, Session } from '@supabase/supabase-js'
 import { supabase } from '@/shared/lib/supabase'
 import { queryClient } from '@/shared/lib/queryClient'
+import { releasePushOnSignOut } from '@/features/notifications/api/pushDevice'
 import { shouldClearQueryCache } from './cache-policy'
 
 interface AuthContextType {
@@ -74,6 +75,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     }
 
     const signOut = async () => {
+        await releasePushOnSignOut(user?.id)
         await supabase.auth.signOut()
         queryClient.clear()
     }
