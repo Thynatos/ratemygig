@@ -58,6 +58,27 @@ describe('parsePastedSetlist', () => {
         ])
     })
 
+    it.each(['Encore: Bis', 'Encore - Bis', 'Encore — Bis', 'ENCORE 2: Bis', 'encore:Bis'])(
+        'reads "%s" as the first song of the encore',
+        line => {
+            const { songs } = parsePastedSetlist(`Main\n${line}\nNext`)
+            expect(songs.map(s => [s.name, s.isEncore])).toEqual([
+                ['Main', false],
+                ['Bis', true],
+                ['Next', true],
+            ])
+        }
+    )
+
+    it('recognises (encore 2) and [Encore] markers on a title', () => {
+        const { songs } = parsePastedSetlist('Closer (encore 2)\nOther [Encore]\nPlain')
+        expect(songs.map(s => [s.name, s.isEncore])).toEqual([
+            ['Closer', true],
+            ['Other', true],
+            ['Plain', false],
+        ])
+    })
+
     it('marks a single song with a trailing (encore) without starting an encore block', () => {
         const { songs } = parsePastedSetlist('Closer (encore)\nNext')
         expect(songs.map(s => [s.name, s.isEncore])).toEqual([

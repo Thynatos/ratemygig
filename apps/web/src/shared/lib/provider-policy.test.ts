@@ -29,6 +29,13 @@ describe('provider policy', () => {
         })
     })
 
+    it('only lets all mode fall back to the demo catalogue when there is no database to ask', () => {
+        expect(allowsMockFallback('all', false)).toBe(true)
+        expect(allowsMockFallback('all', true)).toBe(false)
+        expect(allowsMockFallback('mock', true)).toBe(true)
+        expect(allowsMockFallback('ticketmaster', false)).toBe(false)
+    })
+
     it('returns readable provider labels', () => {
         expect(getProviderModeLabel('mock')).toBe('mock provider')
         expect(getProviderModeLabel('ticketmaster')).toBe('Ticketmaster')

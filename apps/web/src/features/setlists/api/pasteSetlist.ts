@@ -11,8 +11,10 @@ export interface PastedSetlist {
 
 // "1.", "01)", "3 -", "#4", "12:" in front of a title
 const LEADING_NUMBER = /^\s*#?\d{1,3}\s*[.):\-–—]\s+/
-// "Song (encore)" — a trailing marker on the title itself
-const TRAILING_ENCORE = /\s*[([]\s*encore\s*[)\]]\s*$/i
+// "Song (encore)", "Song [Encore 2]" — a trailing marker on the title itself
+const TRAILING_ENCORE = /\s*[([]\s*encore(?:\s*\d{1,2})?\s*[)\]]\s*$/i
+// "Encore: Song", "Encore - Song", "Encore 2: Song" — the heading and the first encore song on one line
+const ENCORE_PREFIX = /^\W*encore(?:\s*\d{1,2})?\s*[:\-–—]\s*(\S.*)$/i
 const BULLET = /^\s*[-*•·]\s+/
 
 // "Encore", "Encore:", "Encore 2", "— encore —", "[Encore]", "Second encore"
@@ -48,7 +50,14 @@ export function parsePastedSetlist(text: string, artistId?: string): PastedSetli
             continue
         }
 
-        let name = line.replace(LEADING_NUMBER, '').replace(BULLET, '')
+        let title = line
+        const prefixed = ENCORE_PREFIX.exec(line)
+        if (prefixed) {
+            inEncore = true
+            title = prefixed[1]
+        }
+
+        let name = title.replace(LEADING_NUMBER, '').replace(BULLET, '')
         let isEncore = inEncore
         if (TRAILING_ENCORE.test(name)) {
             name = name.replace(TRAILING_ENCORE, '')

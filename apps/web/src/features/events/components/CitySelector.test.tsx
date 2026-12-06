@@ -64,6 +64,44 @@ describe('CitySelector', () => {
         expect(localStorage.getItem(STORAGE_KEY)).toBe('Nashville')
     })
 
+    it('keeps the city cleared when it is removed from outside the picker (a filter chip, Clear all)', () => {
+        localStorage.setItem(STORAGE_KEY, 'Austin')
+        function WithClear() {
+            const [city, setCity] = useState('')
+            return (
+                <>
+                    <CitySelector value={city} onChange={setCity} />
+                    <button type="button" onClick={() => setCity('')}>
+                        clear chip
+                    </button>
+                </>
+            )
+        }
+        render(<WithClear />)
+        expect(screen.getByRole('button', { name: /City/ })).toHaveTextContent('Austin')
+
+        fireEvent.click(screen.getByRole('button', { name: 'clear chip' }))
+
+        expect(screen.getByRole('button', { name: /City/ })).toHaveTextContent('Everywhere')
+        expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
+    })
+
+    it('waits for the city list before restoring, so a slow load still restores', () => {
+        localStorage.setItem(STORAGE_KEY, 'Chicago')
+        const onChange = vi.fn()
+        vi.mocked(useCities).mockReturnValue({ data: [], isLoading: true } as unknown as ReturnType<typeof useCities>)
+        const { rerender } = render(<Harness onChange={onChange} />)
+        expect(onChange).not.toHaveBeenCalled()
+
+        vi.mocked(useCities).mockReturnValue({
+            data: ['Austin', 'Chicago'],
+            isLoading: false,
+        } as unknown as ReturnType<typeof useCities>)
+        rerender(<Harness onChange={onChange} />)
+
+        expect(onChange).toHaveBeenCalledWith('Chicago')
+    })
+
     it('lets the user go back to Everywhere and keeps it there', () => {
         localStorage.setItem(STORAGE_KEY, 'Austin')
         render(<Harness />)

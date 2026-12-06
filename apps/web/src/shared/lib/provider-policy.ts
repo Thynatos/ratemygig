@@ -28,8 +28,19 @@ export function getDatabaseProviderFilter(
     return mode
 }
 
-export function allowsMockFallback(mode: EventsProviderMode = env.EVENTS_PROVIDER): boolean {
-    return mode !== 'ticketmaster'
+/**
+ * Whether the bundled demo catalogue may stand in for missing data. `mock` mode is the demo, so
+ * yes. `all` mode only falls back when there is no database to ask: once Supabase is configured an
+ * empty answer is the answer, otherwise a search for a famous act (or the Past tab after the seed
+ * rows are cleaned up) would resurrect fictional gigs whose detail pages don't exist.
+ */
+export function allowsMockFallback(
+    mode: EventsProviderMode = env.EVENTS_PROVIDER,
+    supabaseConfigured = false
+): boolean {
+    if (mode === 'mock') return true
+    if (mode === 'all') return !supabaseConfigured
+    return false
 }
 
 export function allowsTicketmasterLive(mode: EventsProviderMode = env.EVENTS_PROVIDER): boolean {

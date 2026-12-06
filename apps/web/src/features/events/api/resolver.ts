@@ -145,9 +145,20 @@ async function getTicketmasterLiveProvider(mode: EventsProviderMode): Promise<IE
 /** Rooms folded into one search. Their ids travel in the request URL, so the list stays short. */
 const SEARCH_VENUE_LIMIT = 100
 
+/** Search boxes get pasted into; a long term can't match a gig name anyway. */
+const SEARCH_TERM_MAX_LENGTH = 100
+
 /** Drops what would change the meaning of an ILIKE pattern or break out of a quoted filter value. */
 export function cleanSearchTerm(raw: string | undefined): string {
-    return (raw ?? '').replace(/[%_\\"]/g, ' ').replace(/\s+/g, ' ').trim()
+    const printable = Array.from(raw ?? '')
+        .map(char => (char.charCodeAt(0) < 32 ? ' ' : char))
+        .join('')
+    return printable
+        .replace(/[%_\\"]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, SEARCH_TERM_MAX_LENGTH)
+        .trim()
 }
 
 /**
@@ -206,6 +217,10 @@ async function fetchEventsFromDatabase(
     }
 
     const term = cleanSearchTerm(filters.query)
+    if (filters.query?.trim() && !term) {
+        // Only wildcard characters were typed ("%", "_"): nothing can match, so don't list everything.
+        return { data: [], count: 0, page, pageSize, hasMore: false }
+    }
     if (term) {
         // The box says "Artist, venue or gig": match the gig's name or a room whose name matches.
         const { data: rooms, error: roomErr } = await supabase
@@ -406,7 +421,7 @@ export async function resolveEventsWithDeps(
         }
     }
 
-    if (allowsMockFallback(deps.mode)) {
+    if (allowsMockFallback(deps.mode, deps.supabaseConfigured)) {
         return deps.fetchFromMock(filters)
     }
 
@@ -448,7 +463,7 @@ export async function resolveEventWithDeps(eventId: string, deps: ResolveEventDe
         if (live) return live
     }
 
-    if (allowsMockFallback(deps.mode)) {
+    if (allowsMockFallback(deps.mode, deps.supabaseConfigured)) {
         const mock = await deps.fetchFromMock(eventId)
         if (mock) return mock
     }
@@ -483,10 +498,10 @@ export async function resolveCitiesWithDeps(deps: ResolveCitiesDeps): Promise<st
     if (deps.supabaseConfigured) {
         const fromDb = await deps.fetchFromDatabase()
         if (fromDb && fromDb.length > 0) return fromDb
-        if (fromDb && !allowsMockFallback(deps.mode)) return fromDb
+        if (fromDb && !allowsMockFallback(deps.mode, deps.supabaseConfigured)) return fromDb
     }
 
-    if (allowsMockFallback(deps.mode)) {
+    if (allowsMockFallback(deps.mode, deps.supabaseConfigured)) {
         return Promise.resolve(deps.fetchFromMock())
     }
 

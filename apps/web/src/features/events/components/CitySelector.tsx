@@ -17,22 +17,30 @@ export function CitySelector({ value, onChange }: CitySelectorProps) {
     const { data: cities = [], isLoading } = useCities()
     const triggerRef = useRef<HTMLButtonElement>(null)
 
-    // Carry a remembered city over to a fresh visit. With none remembered the board stays on
-    // "Everywhere": falling back to the first city in the list would pick one alphabetically.
+    // Carry a remembered city over to a fresh visit, once. With none remembered the board stays on
+    // "Everywhere": falling back to the first city in the list would pick one alphabetically. Once
+    // per mount, so clearing the city (the chip, "Clear all", "Everywhere") isn't undone by it.
+    const restored = useRef(false)
     useEffect(() => {
+        if (restored.current || isLoading) return
+        restored.current = true
         if (!value) {
             const saved = localStorage.getItem(STORAGE_KEY)
             if (saved && cities.includes(saved)) {
                 onChange(saved)
             }
         }
-    }, [cities, value, onChange])
+    }, [cities, isLoading, value, onChange])
 
-    // Save selection
+    // Remember the city, and forget it once it is cleared, so the next visit opens on Everywhere too.
+    const previousValue = useRef(value)
     useEffect(() => {
         if (value) {
             localStorage.setItem(STORAGE_KEY, value)
+        } else if (previousValue.current) {
+            localStorage.removeItem(STORAGE_KEY)
         }
+        previousValue.current = value
     }, [value])
 
     useEffect(() => {
@@ -52,8 +60,6 @@ export function CitySelector({ value, onChange }: CitySelectorProps) {
     )
 
     const handleSelect = (city: string) => {
-        // "Everywhere" is a choice too: forget the remembered city so it isn't re-applied.
-        if (!city) localStorage.removeItem(STORAGE_KEY)
         onChange(city)
         setIsOpen(false)
         setSearch('')

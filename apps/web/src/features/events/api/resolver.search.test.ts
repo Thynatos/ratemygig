@@ -10,6 +10,11 @@ describe('cleanSearchTerm', () => {
         expect(cleanSearchTerm('100%_pure\\"x"')).toBe('100 pure x')
     })
 
+    it('drops control characters and caps the length', () => {
+        expect(cleanSearchTerm('a\u0000b\nc')).toBe('a b c')
+        expect(cleanSearchTerm('x'.repeat(250))).toHaveLength(100)
+    })
+
     it('keeps punctuation that is part of a name', () => {
         expect(cleanSearchTerm("Earth, Wind & Fire")).toBe('Earth, Wind & Fire')
         expect(cleanSearchTerm("Guns N' Roses (live)")).toBe("Guns N' Roses (live)")

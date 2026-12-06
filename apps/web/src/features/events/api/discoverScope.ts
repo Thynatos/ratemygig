@@ -19,5 +19,9 @@ export function scopeFilters(scope: DiscoverScope, now: Date = new Date()): Pick
     hour.setMinutes(0, 0, 0)
     const boundary = hour.toISOString()
 
-    return scope === 'past' ? { to: boundary, order: 'desc' } : { from: boundary, order: 'asc' }
+    // `from` and `to` are both inclusive, so past stops a millisecond short: a gig that starts
+    // exactly on the hour belongs to one list only.
+    const lastPastInstant = new Date(hour.getTime() - 1).toISOString()
+
+    return scope === 'past' ? { to: lastPastInstant, order: 'desc' } : { from: boundary, order: 'asc' }
 }

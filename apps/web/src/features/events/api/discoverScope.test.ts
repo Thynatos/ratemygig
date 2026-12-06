@@ -20,8 +20,15 @@ describe('scopeFilters', () => {
         expect(scopeFilters('upcoming', now)).toEqual({ from: hour, order: 'asc' })
     })
 
-    it('ends past at the current hour, latest first', () => {
-        expect(scopeFilters('past', now)).toEqual({ to: hour, order: 'desc' })
+    it('ends past a millisecond before the current hour, latest first', () => {
+        const justBefore = new Date(new Date(2026, 11, 6, 21, 0, 0, 0).getTime() - 1).toISOString()
+        expect(scopeFilters('past', now)).toEqual({ to: justBefore, order: 'desc' })
+    })
+
+    it('never puts one instant in both lists', () => {
+        const upcoming = scopeFilters('upcoming', now)
+        const past = scopeFilters('past', now)
+        expect(new Date(past.to!).getTime()).toBeLessThan(new Date(upcoming.from!).getTime())
     })
 
     it('does not mutate the date it is given', () => {

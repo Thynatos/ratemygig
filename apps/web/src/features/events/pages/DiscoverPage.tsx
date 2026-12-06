@@ -86,9 +86,11 @@ export function DiscoverPage() {
         }, DEBOUNCE_MS.SEARCH)
 
         return () => window.clearTimeout(timeoutId)
-        // applyParams is derived from the same params this effect reads.
+        // applyParams closes over the URL it was made from, so the timer has to be made again when
+        // the city or scope changes. Otherwise a change inside the debounce window is overwritten
+        // with the old value when the timer fires.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [searchQuery, debouncedQuery])
+    }, [searchQuery, debouncedQuery, city, scope])
 
     const setPage = (updater: (p: number) => number) => {
         applyParams({ page: updater(page) })

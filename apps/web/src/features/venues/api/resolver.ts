@@ -144,10 +144,10 @@ export async function resolveVenuesWithDeps(city: string | undefined, deps: Reso
     if (deps.supabaseConfigured) {
         const fromDb = await deps.fetchFromDatabase(city, page, pageSize)
         if (fromDb && fromDb.data.length > 0) return fromDb
-        if (fromDb && !allowsMockFallback(deps.mode)) return fromDb
+        if (fromDb && !allowsMockFallback(deps.mode, deps.supabaseConfigured)) return fromDb
     }
 
-    if (allowsMockFallback(deps.mode)) {
+    if (allowsMockFallback(deps.mode, deps.supabaseConfigured)) {
         const mockData = await deps.fetchFromMock(city)
         return { data: mockData, hasMore: false }
     }
@@ -183,7 +183,7 @@ export async function resolveVenueWithDeps(venueId: string, deps: ResolveVenueDe
         if (fromDb) return fromDb
     }
 
-    if (allowsMockFallback(deps.mode)) {
+    if (allowsMockFallback(deps.mode, deps.supabaseConfigured)) {
         const fromMock = await deps.fetchFromMock(venueId)
         if (fromMock) return fromMock
     }
@@ -217,10 +217,10 @@ export async function resolveVenueEventsWithDeps(venueId: string, deps: ResolveV
     if (deps.supabaseConfigured) {
         const fromDb = await deps.fetchFromDatabase(venueId)
         if (fromDb && fromDb.length > 0) return fromDb
-        if (fromDb && !allowsMockFallback(deps.mode)) return fromDb
+        if (fromDb && !allowsMockFallback(deps.mode, deps.supabaseConfigured)) return fromDb
     }
 
-    if (allowsMockFallback(deps.mode)) {
+    if (allowsMockFallback(deps.mode, deps.supabaseConfigured)) {
         return deps.fetchFromMock(venueId)
     }
 
