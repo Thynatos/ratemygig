@@ -285,7 +285,7 @@ cards rendered generic tags after Sprint 10 while every check looked green.
 |---|---|---|---|
 | `VITE_SUPABASE_URL` | Browser bundle | Yes | App falls back to placeholder URL; auth and all data features silently dead |
 | `VITE_SUPABASE_ANON_KEY` | Browser bundle | Yes | Same as above |
-| `VITE_EVENTS_PROVIDER` | Browser bundle | No | Defaults to `mock` (no real events) |
+| `VITE_EVENTS_PROVIDER` | Browser bundle | **Yes in production: set `all`** | Defaults to `mock`: the 18 demo gigs (all in the past) and no real events. See [Events provider in production](#events-provider-in-production) |
 | `VITE_TICKETMASTER_API_KEY` | Browser bundle | No | Live TM search disabled |
 | `VITE_SENTRY_DSN` | `shared/lib/monitoring.ts` | Recommended | Monitoring silently off — production errors invisible again |
 | `VITE_SENTRY_ENVIRONMENT` | Sentry init | No | Defaults to `production`/`development` from build mode |
@@ -478,15 +478,34 @@ static TTFs (SIL OFL), subset with fonttools to ASCII + Latin-1 + punctuation +
 
 ---
 
-## setlist.fm Import
+## Events provider in production
 
-> **Do not deploy.** setlist.fm's API terms rule this use out (non-commercial use
-> only, no use in competing products, no long-term copies). The function stays in
-> the repo only as the reference for the server-side-key pattern; see
-> `.planning/codebase/CONCERNS.md` → Sprint 8. The deploy steps below are kept for
-> the record.
+`VITE_EVENTS_PROVIDER` is read **at build time**, so changing it in Vercel needs a redeploy.
 
-The setlist editor's **Import from setlist.fm** field turns a pasted setlist.fm link
+| Value | Discover shows | Use |
+|---|---|---|
+| `mock` (default) | The 18 bundled demo gigs, unfiltered by date | Local dev, e2e |
+| `all` | Every provider row in Supabase (the nightly Ticketmaster ingest), upcoming by default with a Past toggle | **Production** |
+| `ticketmaster` | Only `provider = ticketmaster` rows, never mock | Works, but 404s the demo gigs that carry the seed review |
+
+Set it to `all` for Production **and** Preview, then redeploy. Do this before (or with) merging
+the redesign: its Discover is upcoming-only, and the mock catalogue is entirely in the past.
+
+The migration-006 demo catalogue (18 gigs, 8 venues, 12 artists, one seed review) is also in the
+production database. With `all` its gigs appear in the Past list and the seed review tops the
+venue chart. `packages/db/cleanup/001_remove_mock_seed.sql` removes them; read it first, it
+deletes reviews.
+
+## setlist.fm Import (removed from the UI, 2026-12-06)
+
+> **Dormant. Do not deploy.** setlist.fm's API terms rule this use out (non-commercial use
+> only, no use in competing products, no long-term copies). The editor no longer offers the
+> import: it has **Paste a list** instead (one song per line, an "Encore" line, nothing sent
+> anywhere). The `setlist-import` function and `setlistImport.ts` mapping code stay in the repo
+> as the reference for the server-side-key pattern; nothing in the UI calls them. See
+> `.planning/codebase/CONCERNS.md` → Sprint 8. The deploy steps below are kept for the record.
+
+The former **Import from setlist.fm** field turned a pasted setlist.fm link
 into a prefilled song list. The setlist.fm API key never reaches the browser: the
 Edge Function `setlist-import` holds it as a secret. This is the server-side-key
 pattern the deferred Ticketmaster proxy should copy.

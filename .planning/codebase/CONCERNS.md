@@ -386,3 +386,24 @@ The first real production deploy of Sprint 7 finally made G3 testable. Results, 
 8. **Planning-doc drift.** Sprint 11 shipped (`9f2c8a3`) but isn't in the SPRINTS.md status table. Sprint 9's spec names `016_push_subscriptions.sql`, but migrations 016–018 exist, so the next free number is 019.
 9. **An empty setlist page shows two amber primary buttons.** Signed in, with no setlist yet, `SetlistPage` renders "Add the setlist" as a primary `Button` both in the board header's action slot and in the empty state, under the amber date strip. DESIGN.md §7.7 allows one primary action per screen; the empty-state button (or the header one) should be secondary. Found 2026-09-24 while fixing item 2.
 10. **Festival setlists count for every act on the bill.** `get_song_stats` and `get_artist_setlist_stats` reach artists through `event_artists`, so a festival setlist credits its plays and its setlist count to every artist on that event. This is the same "whose set is it" gap as item 2's festival decision; a `setlists.artist_id` column (live-DB migration) would fix both. Found 2026-09-24 while fixing item 2.
+
+## Release walk against live data (2026-12-06)
+
+Walked Discover, search, event/venue pages and the venue chart with `VITE_EVENTS_PROVIDER=all` against the live Ticketmaster rows (22k+ events, 2.6k venues). Nothing before this had run the UI on real data.
+
+### Fixed in the release branch
+- **City list stopped at "Franklin".** One unpaged `venues` request is cut at PostgREST's 1,000 rows, so New York, Los Angeles and Nashville were missing from the picker and the venues filter. Cities are now collected page by page (`collectDistinctCities`) and trimmed; padded copies (`" Long Beach"`) were separate entries. 926 cities now.
+- **Search matched event names only** although the box says "Artist, venue or gig" ("Bluebird" found nothing in Nashville). It now also matches gigs at a room whose name matches (`buildEventSearchFilter`, at most 100 rooms per search).
+- **Discover listed oldest first and never filtered the past.** Now upcoming by default (from the current hour), with `?when=past` (latest first). Mock mode keeps the unfiltered demo catalogue.
+- **"Most logged this week" ranked every upcoming gig**, so with no activity it listed tonight's. It is now "Most planned" and only shows gigs someone planned or reviewed. The trending and recommended rails also filter by provider, so a mock-mode build no longer links Ticketmaster gigs that answer "No such gig".
+- **City picker** fell back to the first city alphabetically and could not stay on "Everywhere".
+- **A gig that already started today was labelled "Tonight".**
+
+### Still open
+- **Times render in the viewer's time zone.** Ingest stores Ticketmaster's UTC `dateTime`, and the venue's zone is not stored. A viewer in the gig's own zone sees the right day and time; someone in Istanbul sees a Sunday 9 pm Nashville show as Monday 05:00. Fix: persist TM `dates.timezone` on venues/events (migration + ingest change) and format with it.
+- **The demo catalogue is in the production database.** 18 fictional gigs and the seed review (Brixton Academy tops the venue chart). `packages/db/cleanup/001_remove_mock_seed.sql` removes them (read first: it cascades to reviews; dry-run by default).
+- **Padded names.** Venue/artist/city values stored before the ingest trim are still padded in the DB. The picker trims for display, but the city filter is an exact case-insensitive match, so a padded-city event doesn't match the trimmed name. Needs an `UPDATE ... SET city = btrim(city)` (check unique constraints first).
+- **Search doesn't cover support acts.** It matches the gig name and the room; the `lineup` JSON isn't searchable through PostgREST filters. A `search_events` RPC would fix that.
+- **The city list costs three requests** (one per 1,000 venues) before the 30-minute cache. A `get_event_cities` RPC (migration) would make it one.
+- **"Most planned" is empty** until users plan or review gigs; the section hides itself.
+- **Design feedback never answered:** on 2026-08-22 the user said the original UI "doesnt look bad but it should have more life in it". The Board redesign came after that and was not reviewed against it.

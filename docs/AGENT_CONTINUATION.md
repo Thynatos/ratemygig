@@ -2,7 +2,7 @@
 
 Use this at the **start of each agent session** when continuing build-out against [PROMPT.md](../PROMPT.md). After your turn, **update the "Last updated" section** and the **Open work** list so the next agent can loop cleanly.
 
-**Last updated:** 2026-09-23 (Sprint 8 complete in code — setlist.fm import, 450 tests, 25/25 e2e, 0 lint errors 0 warnings; not deployed yet: needs the `SETLISTFM_API_KEY` secret + `supabase functions deploy setlist-import`, after a decision on setlist.fm's API terms)
+**Last updated:** 2026-12-06 (release branch prepared: setlist.fm import replaced by Paste a list, Discover upcoming-by-default + Past toggle, live-data fixes; see `.planning/FINISH_LINE.md` and CONCERNS → Release walk. Earlier: 2026-09-23 (Sprint 8 complete in code — setlist.fm import, 450 tests, 25/25 e2e, 0 lint errors 0 warnings; not deployed yet: needs the `SETLISTFM_API_KEY` secret + `supabase functions deploy setlist-import`, after a decision on setlist.fm's API terms))
 
 ---
 

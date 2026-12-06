@@ -13,10 +13,10 @@ the past). The redesign, Sprints 8/11 and three fix branches sit unmerged on
 ## Work order (non-`main` branches, commit as you go)
 
 1. [x] Merge `origin/main` into the design branch (PR #5/#6 jobs changes). Web 485 + jobs 33 tests green.
-2. [ ] Remove the setlist.fm import from the editor (terms bar competing use; user will monetize).
+2. [x] Remove the setlist.fm import from the editor (terms bar competing use; user will monetize).
        Replace with a first-party "paste a list" import. Keep toasts, `getOrCreateSongId`, all-or-nothing save.
-3. [ ] Discover: upcoming-only by default; past gigs stay findable (Past toggle + search + artist/venue pages).
-4. [ ] Verify against real data (`VITE_EVENTS_PROVIDER=all`): Discover, search, detail pages, leaderboards.
+3. [x] Discover: upcoming-only by default; past gigs stay findable (Past toggle + search + artist/venue pages).
+4. [x] Verify against real data (`VITE_EVENTS_PROVIDER=all`): Discover, search, detail pages, leaderboards.
        Fix code issues; write SQL for data issues but don't run it.
 5. [ ] Push; open one release PR `design/overnight-overhaul` → `main`. **Do not merge.**
 6. [ ] Sprint 9 on its own branch (`feat/pwa-push`): PWA verified locally; push code + migration 019 + tested

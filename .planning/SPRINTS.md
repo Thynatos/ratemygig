@@ -35,6 +35,7 @@
 | 8 | setlist.fm import | M | [x] |
 | 9 | PWA + Web Push | L | [ ] |
 | 10 | Make it work on a real database (audit Tier 0) | M | [x] |
+| 11 | Audit Tier 1 (commit `9f2c8a3`) | M | [x] |
 
 > **Ordering note:** Sprint 10 was inserted by the 2026-08-21 audit (`docs/AUDIT_REPORT.md` §6)
 > and deliberately executed **before** Sprints 8 and 9 — Sprint 8 writes data into display
