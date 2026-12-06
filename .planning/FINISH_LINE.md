@@ -18,10 +18,10 @@ the past). The redesign, Sprints 8/11 and three fix branches sit unmerged on
 3. [x] Discover: upcoming-only by default; past gigs stay findable (Past toggle + search + artist/venue pages).
 4. [x] Verify against real data (`VITE_EVENTS_PROVIDER=all`): Discover, search, detail pages, leaderboards.
        Fix code issues; write SQL for data issues but don't run it.
-5. [ ] Push; open one release PR `design/overnight-overhaul` → `main`. **Do not merge.**
-6. [ ] Sprint 9 on its own branch (`feat/pwa-push`): PWA verified locally; push code + migration 019 + tested
-       handler, undeployed.
-7. [ ] Docs: STATE.md, SPRINTS.md, AGENT_CONTINUATION.md, CONCERNS.md, memory handoff.
+5. [x] Pushed; release PR #8 `design/overnight-overhaul` → `main` is open (CI green). **Not merged.**
+6. [x] Sprint 9 on its own branch (`feat/pwa-push`), PR #9 (base = the release branch, so its diff is Sprint 9 only): PWA
+       verified locally (23 checks, offline reload, CSP), push code + migration 019 + tested handler, undeployed.
+7. [x] Docs: STATE.md, SPRINTS.md, AGENT_CONTINUATION.md, CONCERNS.md, memory handoff.
 
 ## Hold for the user (one checklist, in this order)
 
@@ -33,3 +33,8 @@ the past). The redesign, Sprints 8/11 and three fix branches sit unmerged on
    VAPID secrets, cleanup SQL, `ingest.yml` branch runs.
 5. Legal before monetizing: Ticketmaster's terms bar deriving revenue from the API; the sanctioned route is
    their affiliate program (Impact). The `impact-site-verification` meta tag is preserved in `index.html`.
+
+6. After #8 merges: retarget PR #9 to `main` (CI only runs for PRs into `main`), then to turn push on, in this order:
+   apply migration 019, generate VAPID keys, set the Edge Function secrets, deploy `send-push`, add the Database Webhook,
+   and only then set `VITE_VAPID_PUBLIC_KEY` in Vercel (that variable is what makes the toggle appear). Steps are in
+   DEPLOYMENT.md → "PWA + Web Push" on that branch. The PWA part needs nothing but the merge.
