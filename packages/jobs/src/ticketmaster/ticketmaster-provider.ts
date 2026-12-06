@@ -2,6 +2,7 @@
 // Implements IEventsProvider interface using Ticketmaster Discovery API
 
 import { TicketmasterClient } from './ticketmaster-client.js';
+import { toTicketmasterDateTime } from './datetime.js';
 import type { TmEvent, TmEventSearchParams } from './types.js';
 
 // Provider-specific types (matching core/interfaces/events-provider.ts)
@@ -53,6 +54,12 @@ export interface SearchEventsResult {
     hasMore: boolean;
 }
 
+// Ticketmaster pads some values ("Brooklyn ") and omits others entirely, which
+// would otherwise create duplicate venues or violate NOT NULL columns
+function clean(value: string | undefined): string {
+    return typeof value === 'string' ? value.trim() : '';
+}
+
 export class TicketmasterProvider {
     readonly providerId = 'ticketmaster';
     private client: TicketmasterClient;
@@ -79,15 +86,28 @@ export class TicketmasterProvider {
             return null;  // Skip events without date
         }
 
+        // events.name and venues.name are NOT NULL
+        const name = clean(tmEvent.name);
+        const venueName = clean(venue.name);
+        if (!name || !venueName) {
+            return null;  // Skip events without a usable name
+        }
+
         // Get best image
         const image = this.getBestImage(tmEvent.images);
 
-        // Map artists (attractions)
-        const artists: ProviderArtist[] = (tmEvent._embedded?.attractions || []).map(attr => ({
-            id: attr.id,
-            name: attr.name,
-            imageUrl: this.getBestImage(attr.images),
-        }));
+        // Map artists (attractions); artists.name is NOT NULL, so nameless ones are dropped
+        const artists: ProviderArtist[] = [];
+        for (const attr of tmEvent._embedded?.attractions || []) {
+            const artistName = clean(attr.name);
+            if (artistName) {
+                artists.push({
+                    id: attr.id,
+                    name: artistName,
+                    imageUrl: this.getBestImage(attr.images),
+                });
+            }
+        }
 
         // Build ticket URLs
         const ticketUrls: TicketUrl[] = [];
@@ -97,13 +117,13 @@ export class TicketmasterProvider {
 
         return {
             id: tmEvent.id,
-            name: tmEvent.name,
+            name,
             startAt: new Date(dateStr),
             venue: {
                 id: venue.id,
-                name: venue.name,
-                city: venue.city?.name || 'Unknown',
-                country: venue.country?.countryCode || venue.country?.name || 'Unknown',
+                name: venueName,
+                city: clean(venue.city?.name) || 'Unknown',
+                country: clean(venue.country?.countryCode) || clean(venue.country?.name) || 'Unknown',
                 lat: venue.location?.latitude ? parseFloat(venue.location.latitude) : undefined,
                 lng: venue.location?.longitude ? parseFloat(venue.location.longitude) : undefined,
             },
@@ -136,8 +156,8 @@ export class TicketmasterProvider {
             city: params.city,
             countryCode: params.country,
             classificationName: this.classification,
-            startDateTime: params.from?.toISOString().replace('.000Z', 'Z'),
-            endDateTime: params.to?.toISOString().replace('.000Z', 'Z'),
+            startDateTime: toTicketmasterDateTime(params.from),
+            endDateTime: toTicketmasterDateTime(params.to),
             size: params.pageSize || 20,
             page: (params.page || 1) - 1,  // API uses 0-based pages
         };
@@ -168,8 +188,8 @@ export class TicketmasterProvider {
         const response = await this.client.searchEvents({
             venueId,
             classificationName: this.classification,
-            startDateTime: params?.from?.toISOString().replace('.000Z', 'Z'),
-            endDateTime: params?.to?.toISOString().replace('.000Z', 'Z'),
+            startDateTime: toTicketmasterDateTime(params?.from),
+            endDateTime: toTicketmasterDateTime(params?.to),
             size: 200,
         });
 
@@ -182,8 +202,8 @@ export class TicketmasterProvider {
         const response = await this.client.searchEvents({
             attractionId,
             classificationName: this.classification,
-            startDateTime: params?.from?.toISOString().replace('.000Z', 'Z'),
-            endDateTime: params?.to?.toISOString().replace('.000Z', 'Z'),
+            startDateTime: toTicketmasterDateTime(params?.from),
+            endDateTime: toTicketmasterDateTime(params?.to),
             size: 200,
         });
 
@@ -211,8 +231,8 @@ export class TicketmasterProvider {
     }): AsyncGenerator<ProviderEvent[], void, unknown> {
         const dateParams = {
             classificationName: this.classification,
-            startDateTime: params.from.toISOString().replace('.000Z', 'Z'),
-            endDateTime: params.to.toISOString().replace('.000Z', 'Z'),
+            startDateTime: toTicketmasterDateTime(params.from),
+            endDateTime: toTicketmasterDateTime(params.to),
         };
 
         if (params.cities && params.cities.length > 0) {
